@@ -1,51 +1,54 @@
-import os, httpx
+import os, logging, httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import PlainTextResponse
+
+logging.basicConfig(level=logging.INFO)
 app = FastAPI()
-TOKEN = os.getenv("WHATSAPP_TOKEN","")
-PHONE_ID = os.getenv("WHATSAPP_PHONE_ID","")
-VERIFY = os.getenv("VERIFY_TOKEN","deby123")
+
+VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "deby123")
+WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN", "")
+PHONE_NUMBER_ID = os.getenv("PHONE_NUMBER_ID", "1451514254719509")
 
 @app.get("/")
-def home(): return {"deby":"online"}
+def home():
+    return {"status": "Deby online", "phone_id": PHONE_NUMBER_ID, "tem_token": bool(WHATSAPP_TOKEN)}
 
 @app.get("/webhook/whatsapp")
 async def verify(request: Request):
-    q = request.query_params
-    mode = q.get("hub.mode")
-    token = q.get("hub.verify_token")
-    challenge = q.get("hub.challenge")
-    print(f"VERIFY mode={mode} token={token} challenge={challenge} expected={VERIFY}")
-    if mode == "subscribe" and token == VERIFY and challenge:
-        return PlainTextResponse(content=challenge, status_code=200)
-    return PlainTextResponse(content="erro", status_code=403)
+    p = request.query_params
+    if p.get("hub.mode") == "subscribe" and p.get("hub.verify_token") == VERIFY_TOKEN:
+        return PlainTextResponse(p.get("hub.challenge", ""))
+    return PlainTextResponse("erro verify", status_code=403)
 
 @app.post("/webhook/whatsapp")
-async def webhook(req: Request):
-    data = await req.json()
-    print(data)
+async def receive(request: Request):
+    data = await request.json()
+    logging.info(f"CHEGOU: {data}")
     try:
-        for entry in data.get("entry",[]):
-            for change in entry.get("changes",[]):
-                val = change.get("value",{})
-                for msg in val.get("messages",[]):
-                    phone = msg.get("from")
-                    text = msg.get("text",{}).get("body","")
-                    if not text: continue
-                    t = text.lower()
-                    if "oi" in t or "ola" in t or "bom dia" in t or "boa tarde" in t:
-                        reply = "Oi! Sou a Deby 🐶 sua Shih Tzu assistente! Estou online! Pode pedir alarme, agenda, financas..."
-                    elif "alarme" in t:
-                        reply = "Anotado! Qual hora voce quer o alarme? Ex: me acorda 7h"
-                    elif "finan" in t or "gasto" in t:
-                        reply = "Vamos organizar suas financas! Me fala: quanto voce gastou e com o que? Ex: gastei 50 no mercado"
-                    else:
-                        reply = f"Entendi: '{text}' 🐶 Estou aprendendo! Em breve vou fazer tudo: agenda, email, financas, alarmes!"
-                    url = f"https://graph.facebook.com/v21.0/{PHONE_ID}/messages"
-                    headers = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
-                    payload = {"messaging_product":"whatsapp","to":phone,"type":"text","text":{"body":reply[:4000]}}
-                    async with httpx.AsyncClient() as c:
-                        await c.post(url, json=payload, headers=headers, timeout=15)
+        entry = data["entry"][0]["changes"][0]["value"]
+        if "messages" not in entry:
+            return {"ok": True}
+        msg = entry["messages"][0]
+        de = msg["from"]
+        texto = msg.get("text", {}).get("body", "").strip().lower()
+        logging.info(f"DE {de} TEXTO {texto}")
+
+        if "oi" in texto or "ola" in texto or "olá" in texto or "deby" in texto:
+            resposta = "Oi! Eu sou a Deby 🐶✨ Finalmente estou online! O que você quer que eu faça? Posso ajudar com agenda, finanças, lembretes e muito mais."
+        else:
+            resposta = f"Entendi! Você disse: {texto}. Já estou aprendendo com você 🐶"
+
+        if not WHATSAPP_TOKEN:
+            logging.error("FALTA WHATSAPP_TOKEN no Render Environment!")
+            return {"ok": False, "erro": "sem token"}
+
+        url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
+        headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
+        payload = {"messaging_product": "whatsapp", "to": de, "type": "text", "text": {"body": resposta}}
+        async with httpx.AsyncClient(timeout=20) as client:
+            r = await client.post(url, headers=headers, json=payload)
+            logging.info(f"RESPOSTA META: {r.status_code} {r.text}")
     except Exception as e:
-        print("erro", e)
+        logging.exception(f"ERRO: {e}")
     return {"ok": True}
+    

@@ -30,6 +30,13 @@ async def receive(request: Request):
             return {"ok": True}
         msg = entry["messages"][0]
         de = msg["from"]
+
+        # CORREÇÃO DO 9 - seu WhatsApp manda sem o 9, mas a lista tem com 9
+        # Se vier 553584025388 (12 dígitos), vira 5535984025388 (13 dígitos)
+        if len(de) == 12 and de.startswith("55"):
+            de = de[:4] + "9" + de[4:]
+            logging.info(f"NUMERO CORRIGIDO PARA: {de}")
+
         texto = msg.get("text", {}).get("body", "").strip().lower()
         logging.info(f"DE {de} TEXTO {texto}")
 
@@ -51,4 +58,3 @@ async def receive(request: Request):
     except Exception as e:
         logging.exception(f"ERRO: {e}")
     return {"ok": True}
-    

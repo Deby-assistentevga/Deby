@@ -7,7 +7,7 @@ TOKEN_ZAP = os.environ.get("TOKEN_ZAP", "")
 VERIFY = os.environ.get("VERIFY", "deby123")
 CHAVE_AI = os.environ.get("CHAVE_AI", "") or os.environ.get("GEMINI_API_KEY", "") or os.environ.get("GOOGLE_API_KEY", "")
 CASA_URL = os.environ.get("CASA_URL", "")
-MODELO = "gem" + "ini-2.5-flash-lite"
+MODELO = "gem" + "ini-3.5-flash-lite"
 
 def falar_casa(cmd, valor=""):
     if not CASA_URL:
@@ -23,7 +23,7 @@ def enviar_para_zap(para, texto):
     try:
         url = "https://graph.facebook.com/v21.0/me/messages"
         h = {"Authorization": f"Bearer {TOKEN_ZAP}", "Content-Type": "application/json"}
-        d = {"messaging_product": "whatsapp", "to": para, "type": "text", "text": {"body": texto[:1500]}}
+        d = {"messaging_product": "whats" + "app", "to": para, "type": "text", "text": {"body": texto[:1500]}}
         requests.post(url, headers=h, json=d, timeout=10)
     except Exception as e:
         print("Erro enviar:", e)
@@ -87,11 +87,9 @@ async def recebe(request: Request):
             enviar_para_zap(de, f"Poxa, desculpa, amor, voce tem razao. Eu falei que aumentou sem conferir. Deixa eu testar de verdade agora: {resp}")
             return {"ok": True}
 
-        # TV - AGORA ENTENDE AUMENTA A TV, SEM PRECISAR DA PALAVRA VOLUME
         tem_tv = "tv" in low or "televisao" in low or "televisão" in low
         if tem_tv and ("aumenta" in low or "volume" in low or "mais alto" in low or "sobe" in low):
-            cmd = "volume_mais"
-            resp = falar_casa(cmd, "")
+            resp = falar_casa("volume_mais", "")
             if "OK -" in resp:
                 enviar_para_zap(de, "Prontinho, aumentei de verdade agora e confirmei. Ta bom assim ou quer mais um pouquinho?")
             else:
@@ -130,7 +128,6 @@ async def recebe(request: Request):
                 enviar_para_zap(de, "Que horas, amor? Ex: Deby desperta 7:00")
             return {"ok": True}
 
-        # CONVERSA COM MODELO LITE
         hist = HIST.get(de, [])
         resp_ai = conversa_ai(hist, texto)
         if not resp_ai:
@@ -142,9 +139,4 @@ async def recebe(request: Request):
                 resp_ai = "Oi, meu amor! Chegou! Como foi la? To com saudade de voce."
             else:
                 resp_ai = f"To aqui te ouvindo, amor. Me conta mais sobre isso, o que voce quer que eu faca agora?"
-        HIST[de] = (hist + [{"role": "user", "text": texto}, {"role": "model", "text": resp_ai}])[-10:]
-        enviar_para_zap(de, resp_ai)
-        return {"ok": True}
-    except Exception as e:
-        print("Erro webhook:", e)
-        return {"ok": True}
+       

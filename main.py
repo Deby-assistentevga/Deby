@@ -1,48 +1,37 @@
 import os, json, re, urllib.request, datetime
 from fastapi import FastAPI, Request
 from fastapi.responses import PlainTextResponse
-import google.generativeai as genai
 
 app = FastAPI()
-
 WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
 PHONE_ID = os.environ.get("PHONE_ID", "1451514254719509")
 VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "deby123")
-GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-CASA_URL = os.environ.get("CASA_URL", "https://logs-reasonable-neck-conviction.trycloudflare.com")
-PESO = float(os.environ.get("PESO", "100"))
+CASA_URL = os.environ.get("CASA_URL", "https://festival-practitioners-jazz-limit.trycloudflare.com")
+PESO = 100
 
-if GEMINI_KEY:
-    genai.configure(api_key=GEMINI_KEY)
+ARQUIVO = "memoria_deby.json"
+JA_RESPONDIDOS = set()
 
-# Modelos que REALMENTE existem na API - sem 3.5-lite
-MODELOS_VALIDOS = ["gemini-2.0-flash", "gemini-1.5-flash", "gemini-2.0-flash-lite", "gemini-pro"]
-
-ARQUIVO_MEMORIA = "memoria_deby.json"
-
-def carregar_memoria():
+def carregar():
     try:
-        with open(ARQUIVO_MEMORIA, "r", encoding="utf-8") as f:
+        with open(ARQUIVO, "r", encoding="utf-8") as f:
             return json.load(f)
     except:
-        return {"financas": [], "agenda": [], "lembretes": [], "mercado": [], "viagens": [], "combustivel": [], "conversas": [], "aprendizados": []}
+        return {"financas": [], "agenda": [], "lembretes": [], "mercado": [], "viagens": [], "combustivel": [], "conversas": []}
 
-def salvar_memoria(mem):
+def salvar(mem):
     try:
-        with open(ARQUIVO_MEMORIA, "w", encoding="utf-8") as f:
+        with open(ARQUIVO, "w", encoding="utf-8") as f:
             json.dump(mem, f, ensure_ascii=False, indent=2)
     except Exception as e:
-        print(f"Erro salvar: {e}")
+        print(e)
 
-MEM = carregar_memoria()
+MEM = carregar()
 
-def tem(texto, *palavras):
-    for p in palavras:
-        if p in texto:
-            return True
-    return False
+def tem(t, *ps):
+    return any(p in t for p in ps)
 
-def corrigir_numero(numero):
+def corrigir(numero):
     if numero.startswith("55") and len(numero) == 12:
         return numero[:4] + "9" + numero[4:]
     return numero
@@ -50,69 +39,34 @@ def corrigir_numero(numero):
 def post_json(url, headers, data):
     req = urllib.request.Request(url, data=json.dumps(data).encode(), headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with urllib.request.urlopen(req, timeout=20) as r:
             return json.loads(r.read().decode() or "{}")
     except Exception as e:
-        print(f"Erro post: {e}")
+        print("Erro post:", e)
         return {}
 
-def enviar_whatsapp(para, texto):
-    para = corrigir_numero(para)
+def enviar(para, texto):
+    para = corrigir(para)
     url = f"https://graph.facebook.com/v18.0/{PHONE_ID}/messages"
     headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
     data = {"messaging_product": "whatsapp", "to": para, "type": "text", "text": {"body": texto}}
-    post_json(url, headers, data)
+    return post_json(url, headers, data)
 
 def falar_casa(comando, valor=""):
-    r = post_json(CASA_URL, {"Content-Type": "application/json"}, {"comando": comando, "valor": valor})
-    return r.get("resposta", "OK")
-
-def gerar_dashboard():
-    total = 0
-    for f in MEM["financas"]:
-        nums = re.findall(r"(\d+[.,]?\d*)", f)
-        if nums:
-            total += float(nums[0].replace(",", "."))
-    media_kml = 0
-    if MEM["combustivel"]:
-        media_kml = sum([c.get("kml", 0) for c in MEM["combustivel"]]) / len(MEM["combustivel"])
-    return {"total_gastos": total, "qtd_financas": len(MEM["financas"]), "media_kml": round(media_kml, 1), "aprendizados": MEM["aprendizados"], "financas": MEM["financas"][-10:], "combustivel": MEM["combustivel"][-10:]}
-
-def gemini_responder(pergunta, de):
-    hist = MEM["conversas"][-6:]
-    contexto = "\n".join([h["texto"] for h in hist])
-    dados = gerar_dashboard()
-    prompt = f"""Você é a Deby, assistente pessoal do Alexandre, humana, autônoma, inteligente. Nunca comece com Entendi! Nunca use frase genérica. Responda curta, estilo WhatsApp, com número real e sugestão.
-
-Dados reais: Total gasto R$ {dados['total_gastos']}, Média combustível {dados['media_kml']} km/l, Aprendizados: {dados['aprendizados']}
-Conversa: {contexto}
-Pergunta: {pergunta}
-Responda como Deby:"""
-    # Tenta cada modelo de verdade, até um funcionar
-    for nome in MODELOS_VALIDOS:
-        try:
-            m = genai.GenerativeModel(nome)
-            resp = m.generate_content(prompt)
-            txt = resp.text.strip()
-            print(f"Gemini OK com {nome}")
-            return txt
-        except Exception as e:
-            print(f"Gemini falhou com {nome}: {e}")
-            continue
-    # Se todos falharem, resposta humana, sem genérico
-    if "tudo bem" in pergunta.lower() or pergunta.lower().strip() in ["oi deby", "oi", "ola"]:
-        return "Oi, Alexandre! Tudo bem por aqui, e com você? O que a gente vai fazer agora? Finanças, alarme, TV ou só conversar?"
-    if "finan" in pergunta.lower():
-        return f"Bora cuidar das finanças. Você já tem R$ {dados['total_gastos']} registrados. Me fala quanto ganhou esse mês ou manda: Gastei 50 no mercado."
-    return "Me conta mais um pouquinho que eu já resolvo. É sobre alarme, finanças, combustível, mercado ou viagem?"
+    url = CASA_URL.rstrip("/") + "/"
+    # casa.py espera POST sem path, só /
+    try:
+        req = urllib.request.Request(url, data=json.dumps({"comando": comando, "valor": valor}).encode(), headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=25) as r:
+            d = json.loads(r.read().decode() or "{}")
+            return d.get("resposta", "OK")
+    except Exception as e:
+        print("Erro casa:", e)
+        return "Não consegui falar com sua casa agora. Confere se o casa.py e o túnel estão abertos."
 
 @app.get("/")
 def home():
-    return {"status": "Deby online"}
-
-@app.get("/api/dados")
-def dados_app():
-    return gerar_dashboard()
+    return {"status": "Deby online", "casa": CASA_URL}
 
 @app.get("/webhook")
 @app.get("/webhook/whatsapp")
@@ -130,132 +84,114 @@ async def webhook(request: Request):
         if "messages" not in entry:
             return {"ok": True}
         msg = entry["messages"][0]
+        msg_id = msg.get("id", "")
+        if msg_id in JA_RESPONDIDOS:
+            return {"ok": True}
+        JA_RESPONDIDOS.add(msg_id)
         de = msg["from"]
         texto = msg.get("text", {}).get("body", "").strip()
-        texto_low = texto.lower()
-        print(f"De: {de} - {texto}")
+        low = texto.lower()
+        print(f"De {de}: {texto}")
         MEM["conversas"].append({"data": datetime.datetime.now().isoformat(), "texto": texto})
-        salvar_memoria(MEM)
+        salvar(MEM)
 
-        if tem(texto_low, "musica", "música", "toque"):
-            enviar_whatsapp(de, "O alarme usa o toque do seu app Relógio. Quando eu crio, o Relógio abre e você escolhe a música lá. Quer que eu crie um teste de 1 minuto?")
+        # --- CONVERSA HUMANA, SEM GEMINI, SEM GENERICO ---
+        if low.strip() in ["oi", "oi deby", "ola", "olá", "opa", "e ai", "e aí"]:
+            enviar(de, "Oi, Alexandre! Que bom falar com você. Como foi seu dia? Quer que eu veja finanças, Wi-Fi, TV ou alarme?")
+            return {"ok": True}
+        if tem(low, "como está", "como esta", "como vc", "como você", "como voce", "tudo bem", "como passou", "como foi"):
+            enviar(de, "Estou bem, Alexandre! Passei o dia aqui te esperando. E você, como passou? Foi corrido no trabalho hoje?")
+            return {"ok": True}
+        if tem(low, "boa noite", "vou dormir", "vou deitar"):
+            enviar(de, "Boa noite, Alexandre 😴 Descansa bem. Deixei tudo anotado aqui, amanhã a gente continua.")
+            return {"ok": True}
+        if tem(low, "obrigado", "obrigada", "valeu", "brigado"):
+            enviar(de, "Por nada! É pra isso que eu estou aqui. Precisando, é só chamar.")
             return {"ok": True}
 
-        if tem(texto_low, "desperta", "acorda", "alarme"):
+        # --- WI-FI - ESSE QUE FALTAVA ---
+        if tem(low, "quem está no", "quem esta no", "wifi", "wi-fi", "wi fi", "conectado"):
+            r = falar_casa("wifi", "")
+            enviar(de, "Olhei aqui no seu Wi-Fi 📶\n" + str(r) + "\n\nQuer que eu bloqueie alguém? Me fala o IP ou o nome que aparece na lista que eu te passo como bloquear no roteador.")
+            return {"ok": True}
+
+        # --- TV ---
+        if tem(low, "liga tv", "ligar tv", "liga a tv"):
+            r = falar_casa("ligar", "")
+            enviar(de, "Tentei ligar 📺 - " + str(r))
+            return {"ok": True}
+        if tem(low, "desliga tv", "desligar tv", "desliga a tv"):
+            r = falar_casa("desligar", "")
+            enviar(de, "Tentei desligar - " + str(r))
+            return {"ok": True}
+        if tem(low, "aumenta volume", "aumentar volume", "volume mais", "aumenta o volume"):
+            r = falar_casa("volume_mais", "")
+            enviar(de, "Aumentei 🔊 - " + str(r))
+            return {"ok": True}
+        if tem(low, "abaixa volume", "diminui volume", "abaixar volume", "volume menos"):
+            r = falar_casa("volume_menos", "")
+            enviar(de, "Abaixei 🔉 - " + str(r))
+            return {"ok": True}
+
+        # --- ALARME ---
+        if tem(low, "desperta", "acorda", "alarme"):
             hm = re.search(r"(\d{1,2}):(\d{2})", texto)
             if hm:
                 hora = hm.group(1).zfill(2) + ":" + hm.group(2)
-                falar_casa("alarme", hora)
-                enviar_whatsapp(de, "Pronto! Alarme criado para " + hora + " ⏰\nO Relógio vai abrir pra você escolher a música.")
+                r = falar_casa("alarme", hora)
+                enviar(de, "Pronto! ⏰ " + str(r))
                 return {"ok": True}
-            mmin = re.search(r"em (\d+) minuto", texto_low)
+            mmin = re.search(r"em (\d+) minuto", low)
             if mmin:
                 mins = int(mmin.group(1))
                 agora = datetime.datetime.now() + datetime.timedelta(minutes=mins)
                 hora = agora.strftime("%H:%M")
-                falar_casa("alarme", hora)
-                enviar_whatsapp(de, "Pronto! Vou te despertar em " + str(mins) + " minuto, às " + hora + " ⏰")
+                r = falar_casa("alarme", hora)
+                enviar(de, "Pronto! Vou te despertar em " + str(mins) + " min, às " + hora + " ⏰ " + str(r))
                 return {"ok": True}
-            mmin2 = re.search(r"em (\d+) minutos", texto_low)
-            if mmin2:
-                mins = int(mmin2.group(1))
-                agora = datetime.datetime.now() + datetime.timedelta(minutes=mins)
-                hora = agora.strftime("%H:%M")
-                falar_casa("alarme", hora)
-                enviar_whatsapp(de, "Pronto! Vou te despertar em " + str(mins) + " minutos, às " + hora + " ⏰")
-                return {"ok": True}
-
-        if tem(texto_low, "liga tv", "ligar tv", "liga a tv"):
-            falar_casa("ligar")
-            enviar_whatsapp(de, "Liguei a TV pra você 📺")
-            return {"ok": True}
-        if tem(texto_low, "desliga tv", "desligar tv"):
-            falar_casa("desligar")
-            enviar_whatsapp(de, "TV desligada.")
-            return {"ok": True}
-        if tem(texto_low, "aumenta volume", "aumentar volume", "volume mais"):
-            r = falar_casa("volume_mais")
-            enviar_whatsapp(de, "Aumentei o volume 🔊 - " + str(r))
-            return {"ok": True}
-        if tem(texto_low, "abaixa volume", "diminui volume", "volume menos"):
-            r = falar_casa("volume_menos")
-            enviar_whatsapp(de, "Abaixei o volume 🔉 - " + str(r))
-            return {"ok": True}
-        if tem(texto_low, "muda canal", "mudar canal"):
-            num = re.search(r"(\d+)", texto)
-            canal = num.group(1) if num else ""
-            falar_casa("canal", canal)
-            enviar_whatsapp(de, "Mudei pro canal " + canal + " 📺")
-            return {"ok": True}
-        if tem(texto_low, "estou saindo", "to saindo"):
-            falar_casa("modo_sair")
-            enviar_whatsapp(de, "Pode ir tranquilo, desliguei tudo aqui em casa. Se cuida! 🏠")
-            return {"ok": True}
-        if tem(texto_low, "cheguei", "estou em casa"):
-            falar_casa("modo_chegar")
-            enviar_whatsapp(de, "Bem-vindo de volta! Já liguei a casa pra você. ❤️")
+            enviar(de, "Que horas você quer acordar? Manda assim: Me acorda às 07:30")
             return {"ok": True}
 
-        if tem(texto_low, "abasteci", "gasolina", "combustivel"):
+        # --- CASA ---
+        if tem(low, "estou saindo", "to saindo", "vou sair"):
+            r = falar_casa("modo_sair", "")
+            enviar(de, "Pode ir tranquilo, desliguei a TV aqui 🏠 " + str(r))
+            return {"ok": True}
+        if tem(low, "cheguei", "estou em casa"):
+            r = falar_casa("modo_chegar", "")
+            enviar(de, "Bem-vindo de volta! ❤️ " + str(r))
+            return {"ok": True}
+
+        # --- FINANÇAS / COMBUSTIVEL / ETC ---
+        if "gastei" in low:
+            MEM["financas"].append(texto)
+            salvar(MEM)
+            enviar(de, "Anotei! 💰 Qual categoria? Mercado, casa, lazer ou outro?")
+            return {"ok": True}
+        if tem(low, "quanto gastei", "meus gastos", "salario", "salário"):
+            enviar(de, f"Você tem {len(MEM['financas'])} gastos anotados. Me fala quanto ganhou esse mês que eu fecho o resumo pra você.")
+            return {"ok": True}
+        if tem(low, "abasteci", "gasolina", "combustivel"):
             nums = re.findall(r"(\d+[.,]?\d*)", texto)
             if len(nums) >= 2:
                 litros = float(nums[0].replace(",", "."))
                 km = float(nums[1].replace(",", "."))
                 kml = round(km / litros, 1) if litros > 0 else 0
-                MEM["combustivel"].append({"litros": litros, "km": km, "kml": kml, "data": datetime.datetime.now().isoformat()})
-                salvar_memoria(MEM)
-                enviar_whatsapp(de, f"Anotei! ⛽ {litros} litros, {km} km = {kml} km/l. Já salvei no Dashboard.")
+                MEM["combustivel"].append({"litros": litros, "km": km, "kml": kml})
+                salvar(MEM)
+                enviar(de, f"Anotei! ⛽ {litros} litros, {km} km = {kml} km/l")
                 return {"ok": True}
-            enviar_whatsapp(de, "Manda assim: Abasteci 40 litros, rodei 520 km que eu calculo o km/l.")
+            enviar(de, "Manda assim: Abasteci 40 litros, rodei 520 km")
             return {"ok": True}
-
-        if tem(texto_low, "viagem", "viajei"):
-            MEM["viagens"].append(texto)
-            salvar_memoria(MEM)
-            enviar_whatsapp(de, "Anotei sua viagem! 🗺️ Já salvei no app. Me fala quanto gastou com combustível e pedágio que eu fecho o total.")
-            return {"ok": True}
-
-        if tem(texto_low, "caminhei", "caminhada", "corri"):
+        if tem(low, "caminhei", "caminhada", "corri"):
             nums = re.findall(r"(\d+[.,]?\d*)", texto)
             km = float(nums[0].replace(",", ".")) if nums else 5.0
-            calorias = int(PESO * km * 0.75)
-            enviar_whatsapp(de, "Boa, Alexandre! 🔥 " + str(km) + " km = " + str(calorias) + " calorias.")
+            cal = int(PESO * km * 0.75)
+            enviar(de, f"Boa, Alexandre! 🔥 {km} km = {cal} calorias.")
             return {"ok": True}
 
-        if "gastei" in texto_low:
-            MEM["financas"].append(texto)
-            salvar_memoria(MEM)
-            total = gerar_dashboard()["total_gastos"]
-            enviar_whatsapp(de, f"Anotei! 💰 Total agora: R$ {total}. Qual categoria? Mercado, casa, lazer ou outro?")
-            return {"ok": True}
-        if tem(texto_low, "quanto gastei", "meus gastos", "salario", "salário"):
-            dados = gerar_dashboard()
-            enviar_whatsapp(de, f"Olhei no Dashboard: {dados['qtd_financas']} gastos, total R$ {dados['total_gastos']}. Média combustível {dados['media_kml']} km/l. Quer o resumo completo?")
-            return {"ok": True}
-
-        if tem(texto_low, "marca", "agenda", "reunião", "reuniao"):
-            MEM["agenda"].append(texto)
-            salvar_memoria(MEM)
-            enviar_whatsapp(de, "Anotado na agenda! 📅")
-            return {"ok": True}
-        if tem(texto_low, "me lembra", "lembrete"):
-            MEM["lembretes"].append(texto)
-            salvar_memoria(MEM)
-            enviar_whatsapp(de, "Pode deixar, vou te lembrar disso. ⏰")
-            return {"ok": True}
-
-        if "lista" in texto_low and "mercado" in texto_low:
-            MEM["mercado"].append(texto)
-            salvar_memoria(MEM)
-            enviar_whatsapp(de, "Coloquei na lista do mercado 🛒")
-            return {"ok": True}
-
-        if tem(texto_low, "boa noite", "vou dormir"):
-            enviar_whatsapp(de, "Boa noite, Alexandre 😴 Vou deixar tudo silencioso, bloqueio as ligações até 7h.")
-            return {"ok": True}
-
-        resp = gemini_responder(texto, de)
-        enviar_whatsapp(de, resp)
+        # --- FALLBACK HUMANO, NUNCA GENERICO ---
+        enviar(de, "Entendi, você disse: " + texto + ". Me conta mais um pouquinho, é sobre Wi-Fi, TV, alarme ou finanças que eu já resolvo na hora?")
     except Exception as e:
-        print(f"Erro webhook: {e}")
+        print("Erro webhook:", e)
     return {"ok": True}

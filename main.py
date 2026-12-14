@@ -16,15 +16,12 @@ agenda = []
 memoria = {}
 ultimo_treino = {}
 
-PARTE1 = "/webhook/"
-PARTE2 = "whatsapp"
-ROTA = PARTE1 + PARTE2
+# ROTA SEM ESPACO
+ROTA = "/webhook/" + "whatsapp"
 
-# SEU MODELO - 3.5 Lite em primeiro
 MODELOS_GEMINI = [
     "gemini-3.5-flash-lite",
     "gemini-3.5-lite",
-    "gemini-3-flash-lite",
     "gemini-2.5-flash-lite",
     "gemini-2.0-flash",
 ]
@@ -42,6 +39,7 @@ async def verify(request: Request):
 
 async def pensar_com_ia(de, texto):
     if not GEMINI_API_KEY:
+        logging.info("SEM CHAVE GEMINI")
         return None
     historico = memoria.get(de, [])[-10:]
     treino = ultimo_treino.get(de, "nenhum treino ainda")
@@ -50,7 +48,6 @@ Alexandre tem 100kg, 1.91m.
 Ultimo treino dele: {treino}
 Ultimas conversas: {historico}
 Se ele perguntar sobre caminhada, use o ultimo treino e calcule: caminhada = km * 100 * 0.75, corrida = km * 100 * 1.03.
-Se ele falar de gasto em dinheiro, anote. Se falar de caloria, NAO confunda com dinheiro.
 Responda em portugues, com emoji, como humana.
 Mensagem do Alexandre agora: {texto}
 """
@@ -59,9 +56,8 @@ Mensagem do Alexandre agora: {texto}
             try:
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent?key={GEMINI_API_KEY}"
                 r = await client.post(url, json={"contents": [{"parts": [{"text": prompt}]}]})
-                logging.info(f"GEMINI {modelo} STATUS {r.status_code}")
+                logging.info(f"GEMINI {modelo} STATUS {r.status_code} RESP {r.text[:300]}")
                 if r.status_code == 200:
-                    logging.info(f"GEMINI USOU {modelo}")
                     return r.json()["candidates"][0]["content"]["parts"][0]["text"]
             except Exception as e:
                 logging.error(f"ERRO IA {modelo}: {e}")
@@ -69,4 +65,50 @@ Mensagem do Alexandre agora: {texto}
     return None
 
 @app.post(ROTA)
-async def receive
+async def receive(request: Request):
+    data = await request.json()
+    try:
+        entry = data["entry"][0]["changes"][0]["value"]
+        if "messages" not in entry:
+            return {"ok": True}
+        msg = entry["messages"][0]
+        de = msg["from"]
+        if len(de) == 12 and de.startswith("55"):
+            de = de[:4] + "9" + de[4:]
+        texto = msg.get("text", {}).get("body", "").strip()
+        low = texto.lower()
+        logging.info(f"DE {de} TEXTO {texto} TEM_IA {bool(GEMINI_API_KEY)}")
+
+        if "caminhei" in low or "corri" in low or ("caminhada" in low and "km" in low):
+            m_km = re.search(r"(\d+[.,]?\d*)\s*km", low)
+            m_min = re.search(r"(\d+)\s*min", low)
+            km = float(m_km.group(1).replace(",", ".")) if m_km else 0
+            minutos = int(m_min.group(1)) if m_min else 0
+            fator = 1.03 if "corri" in low else 0.75
+            calorias = int(km * PESO_USUARIO * fator)
+            tipo = "corrida" if "corri" in low else "caminhada"
+            ultimo_treino[de] = f"{tipo} de {km}km em {minutos}min, {calorias} calorias"
+            resposta = f"Boa demais, Alexandre! Registrei sua {tipo} de {km}km em {minutos}min. Voce gastou cerca de {calorias} calorias."
+        elif "caloria" in low or "minha caminhada" in low:
+            if de in ultimo_treino:
+                resposta = f"Sua ultima caminhada foi {ultimo_treino[de]}."
+            else:
+                resposta = "Voce ainda nao me contou sua caminhada de hoje. Me fala quantos km e minutos?"
+        else:
+            resposta = await pensar_com_ia(de, texto)
+            if not resposta:
+                resposta = "Oi, Alexandre! To aqui. Pode falar comigo normal, como se fosse gente. O que voce quer conversar?"
+
+        memoria.setdefault(de, []).append(f"Alexandre: {texto}\nDeby: {resposta}")
+        if len(memoria[de]) > 12:
+            memoria[de] = memoria[de][-12:]
+
+        url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
+        headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
+        payload = {"messaging_product": "whatsapp", "to": de, "type": "text", "text": {"body": resposta}}
+        async with httpx.AsyncClient(timeout=20) as client:
+            r = await client.post(url, headers=headers, json=payload)
+            logging.info(f"RESPOSTA META: {r.status_code} {r.text}")
+    except Exception as e:
+        logging.exception(f"ERRO: {e}")
+    return {"ok": True}

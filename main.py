@@ -1,4 +1,4 @@
-import os, json, re, urllib.request, urllib.error
+import os, json, re, urllib.request
 from fastapi import FastAPI, Request
 from fastapi.responses import PlainTextResponse
 import google.generativeai as genai
@@ -12,16 +12,27 @@ GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
 CASA_URL = os.environ.get("CASA_URL", "https://requests-madrid-nature-ultram.trycloudflare.com")
 PESO = float(os.environ.get("PESO", "100"))
 
+# Tenta configurar Gemini, mas não trava se falhar
+model = None
 if GEMINI_KEY:
-    genai.configure(api_key=GEMINI_KEY)
-    model = genai.GenerativeModel("gemini-3.5-lite")
-else:
-    model = None
+    try:
+        genai.configure(api_key=GEMINI_KEY)
+        # Tenta vários nomes, porque gemini-3.5-lite muda de nome na API
+        for nome in ["gemini-3.5-lite", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-pro"]:
+            try:
+                model = genai.GenerativeModel(nome)
+                print(f"Gemini OK com {nome}")
+                break
+            except Exception:
+                continue
+    except Exception as e:
+        print(f"Erro config Gemini: {e}")
 
 agenda = []
 lembretes = []
 lista_mercado = []
 financas = []
+conversa = {}  # memória por número
 
 AVATARES = {
     "normal": "https://i.imgur.com/placeholder.png",
@@ -58,16 +69,44 @@ def falar_casa(comando, valor=""):
     r = post_json(CASA_URL, {"Content-Type": "application/json"}, {"comando": comando, "valor": valor})
     return r.get("resposta", "OK")
 
-def gemini_responder(pergunta):
-    if not model:
-        return None
-    try:
-        prompt = f"Você é a Deby, assistente pessoal do Alexandre, humana, carinhosa, direta e engraçada. Fale como uma pessoa de verdade, nunca repita 'Entendi! Você disse:'. Responda curto, como no WhatsApp. Pergunta: {pergunta}"
-        resp = model.generate_content(prompt)
-        return resp.text.strip()
-    except Exception as e:
-        print(f"Erro Gemini: {e}")
-        return None
+def resposta_inteligente_local(texto, de):
+    # Quando o Gemini falha, ela ainda conversa, não fica burra
+    t = texto.lower()
+    if t.strip() in ["oi deby", "oi", "olá", "ola", "bom dia", "boa tarde", "boa noite"]:
+        return "Oi, Alexandre! Tô aqui 😊 O que você quer fazer agora? Posso ajudar com finanças, agenda, alarme, TV ou só conversar."
+    if "finan" in t:
+        return "Claro! Vamos cuidar das suas finanças 💰\nMe fala:\n1 - Quanto você ganhou esse mês?\n2 - Quanto gastou?\nOu manda assim: 'Gastei 50 no mercado' que eu já anoto pra você.\nQuer começar por onde?"
+    if "depois" in t:
+        return "Pode deixar, anotei aqui. Quando você quiser a gente volta nisso. Enquanto isso, quer que eu já deixe algo pronto? Finanças, agenda ou alarme?"
+    if "?" in t:
+        return "Boa pergunta! Me explica um pouquinho mais que eu te ajudo. É sobre finanças, casa, treino ou outra coisa?"
+    return None
+
+def gemini_responder(pergunta, de):
+    # Memória: lembra últimas 4 mensagens
+    hist = conversa.get(de, [])
+    hist.append(f"Alexandre: {pergunta}")
+    conversa[de] = hist[-6:]
+    contexto = "\n".join(hist)
+    if model:
+        try:
+            prompt = f"""Você é a Deby, assistente pessoal do Alexandre, humana, carinhosa, direta, engraçada, autônoma. Você lembra do contexto. Nunca diga 'Oi! Tô aqui. O que você precisa?' como resposta genérica. Responda como uma pessoa de verdade, curta, no estilo WhatsApp, e sempre continue a conversa com uma pergunta ou sugestão. Se for sobre finanças, ajude de verdade: pergunte valores, sugira economia, faça conta.
+
+Conversa:
+{contexto}
+
+Responda como Deby:"""
+            resp = model.generate_content(prompt)
+            txt = resp.text.strip()
+            conversa[de].append(f"Deby: {txt}")
+            return txt
+        except Exception as e:
+            print(f"Erro Gemini responder: {e}")
+    # Se Gemini falhou, usa resposta local inteligente
+    local = resposta_inteligente_local(pergunta, de)
+    if local:
+        return local
+    return "Entendi! Me conta mais um pouquinho que eu já te ajudo. É sobre finanças, agenda, TV ou alarme?"
 
 @app.get("/")
 def home():
@@ -118,7 +157,7 @@ async def webhook(request: Request):
             r = falar_casa("volume_menos")
             enviar_whatsapp(de, f"Abaixei o volume 🔉 - {r}")
             return {"ok": True}
-        if "muda canal" in texto_low or "mudar canal" in texto_low or "canal" in texto_low:
+        if "muda canal" in texto_low or "mudar canal" in texto_low:
             num = re.search(r"(\d+)", texto)
             canal = num.group(1) if num else ""
             falar_casa("canal", canal)
@@ -140,12 +179,15 @@ async def webhook(request: Request):
             enviar_whatsapp(de, f"Boa, Alexandre! 🔥\n{km} km = {calorias} calorias gastas.\nJá anotei no seu treino.")
             return {"ok": True}
 
-        if "gastei" in texto_low or "gasto" in texto_low:
+        if "gastei" in texto_low:
             financas.append(texto)
-            enviar_whatsapp(de, "Anotei esse gasto. Qual categoria? Mercado, casa, lazer ou outro?")
+            enviar_whatsapp(de, "Anotei esse gasto 💰 Qual categoria? Mercado, casa, lazer ou outro? E quer que eu some no total do mês?")
             return {"ok": True}
-        if "quanto gastei" in texto_low or "meus gastos" in texto_low or "finanças" in texto_low:
-            enviar_whatsapp(de, "Vou puxar seus gastos... Quer o resumo do mês?", AVATARES["financas"])
+        if "quanto gastei" in texto_low or "meus gastos" in texto_low:
+            if financas:
+                enviar_whatsapp(de, "Seus gastos anotados:\n" + "\n".join([f"- {x}" for x in financas]) + "\n\nQuer que eu faça o resumo e te diga onde dá pra economizar?", AVATARES["financas"])
+            else:
+                enviar_whatsapp(de, "Você ainda não me mandou nenhum gasto. Manda assim: 'Gastei 80 no mercado' que eu já anoto e faço o resumo.", AVATARES["financas"])
             return {"ok": True}
 
         if "marca" in texto_low or "agenda" in texto_low or "reunião" in texto_low or "reuniao" in texto_low:
@@ -160,21 +202,4 @@ async def webhook(request: Request):
             lista_mercado.append(texto)
             enviar_whatsapp(de, "Coloquei na lista do mercado 🛒")
             return {"ok": True}
-        if "lista do mercado" in texto_low or "o que tem na lista" in texto_low:
-            if lista_mercado:
-                enviar_whatsapp(de, "Sua lista:\n" + "\n".join([f"- {x}" for x in lista_mercado]))
-            else:
-                enviar_whatsapp(de, "Sua lista está vazia ainda. Me fala o que colocar.")
-            return {"ok": True}
-        if "boa noite" in texto_low or "vou dormir" in texto_low:
-            enviar_whatsapp(de, "Boa noite, Alexandre 😴 Vou deixar tudo silencioso aqui, bloqueio as ligações até 7h. Dorme bem!", AVATARES["dormindo"])
-            return {"ok": True}
-
-        resp = gemini_responder(texto)
-        if resp:
-            enviar_whatsapp(de, resp)
-        else:
-            enviar_whatsapp(de, "Oi! Tô aqui. O que você precisa?")
-    except Exception as e:
-        print(f"Erro webhook: {e}")
-    return {"ok": True}
+        if "lista do mercado" in

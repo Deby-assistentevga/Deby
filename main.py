@@ -7,7 +7,6 @@ WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
 PHONE_ID = os.environ.get("PHONE_ID", "1451514254719509")
 VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "deby123")
 CASA_URL = os.environ.get("CASA_URL", "https://festival-practitioners-jazz-limit.trycloudflare.com")
-GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
 PESO = 100
 ARQUIVO = "memoria_deby.json"
 JA_RESPONDIDOS = set()
@@ -29,7 +28,7 @@ MEM = carregar()
 def normalizar(s):
     s = s.lower()
     s = ''.join(c for c in unicodedata.normalize('NFD', s) if unicodedata.category(c) != 'Mn')
-    for f in ["gostaria de ", "gostaria ", "quero que ", "quero ", "pode ", "por favor", "pfv", "please", "voce pode "]:
+    for f in ["gostaria de ", "gostaria ", "quero que ", "quero ", "pode ", "por favor", "pfv", "please", "voce pode ", "tem como "]:
         s = s.replace(f, "")
     return s.strip()
 
@@ -62,36 +61,9 @@ def falar_casa(comando, valor=""):
         print("Erro casa:", e)
         return "Nao consegui falar com sua casa agora. Confere se o casa.py e o tunel estao abertos."
 
-def gemini_falar(pergunta):
-    # So tenta se tiver chave E biblioteca. Se nao tiver, retorna None e usa resposta humana.
-    if not GEMINI_KEY:
-        return None
-    try:
-        import google.generativeai as genai
-        genai.configure(api_key=GEMINI_KEY)
-        hist = MEM["conversas"][-5:]
-        ctx = "\n".join([h["texto"] for h in hist])
-        prompt = f"""Voce e a Deby, assistente do Alexandre, humana, carinhosa, fala curto como WhatsApp. Nunca diga 'Entendi, voce disse'. Nunca diga que e IA.
-Conversa: {ctx}
-Alexandre: {pergunta}
-Responda como Deby:"""
-        for modelo in ["gemini-2.0-flash", "gemini-1.5-flash"]:
-            try:
-                m = genai.GenerativeModel(modelo)
-                r = m.generate_content(prompt)
-                txt = r.text.strip()
-                if txt and len(txt) > 5:
-                    return txt
-            except Exception as e:
-                print(f"Gemini falhou {modelo}: {e}")
-                continue
-    except Exception as e:
-        print(f"Gemini indisponivel: {e}")
-    return None
-
 @app.get("/")
 def home():
-    return {"status": "Deby online", "casa": CASA_URL}
+    return {"status": "Deby online"}
 
 @app.get("/webhook")
 @app.get("/webhook/whatsapp")
@@ -126,8 +98,8 @@ async def webhook(request: Request):
         if any(x in low for x in ["como esta", "como vc", "como voce", "tudo bem", "como passou", "como foi"]):
             enviar(de, "Estou bem, Alexandre! Passei o dia aqui te esperando. E voce, como passou? Foi corrido no trabalho hoje?")
             return {"ok": True}
-        if any(x in low for x in ["vou dormir", "vou deitar", "boa noite"]):
-            enviar(de, "Boa noite, Alexandre 😴 Descansa bem. Deixei tudo anotado aqui, amanha a gente continua.")
+        if any(x in low for x in ["vou dormir", "vou deitar"]):
+            enviar(de, "Boa noite, Alexandre. Descansa bem. Deixei tudo anotado aqui, amanha a gente continua.")
             return {"ok": True}
         if any(x in low for x in ["obrigado", "valeu", "brigado"]):
             enviar(de, "Por nada! E pra isso que eu estou aqui. Precisando, e so chamar.")
@@ -135,20 +107,20 @@ async def webhook(request: Request):
 
         if any(x in low for x in ["wifi", "wi-fi", "wi fi", "conectado", "quem esta", "quem ta"]):
             r = falar_casa("wifi", "")
-            enviar(de, "Olhei aqui no seu Wi-Fi 📶\n" + str(r) + "\n\nQuer que eu bloqueie alguem? Me fala o IP ou o nome que aparece na lista.")
+            enviar(de, "Olhei aqui no seu Wi-Fi:\n" + str(r) + "\n\nQuer que eu bloqueie alguem? Me fala o IP ou o nome que aparece na lista.")
             return {"ok": True}
 
         if "volume" in low and any(x in low for x in ["aument", "sobe", "subir", "mais alto", "mais", "+"]):
             r = falar_casa("volume_mais", "")
-            enviar(de, "Aumentei 🔊 - " + str(r))
+            enviar(de, "Aumentei o volume - " + str(r))
             return {"ok": True}
         if "volume" in low and any(x in low for x in ["abaix", "diminu", "baixar", "menos", "mais baixo", "-"]):
             r = falar_casa("volume_menos", "")
-            enviar(de, "Abaixei 🔉 - " + str(r))
+            enviar(de, "Abaixei o volume - " + str(r))
             return {"ok": True}
         if "tv" in low and any(x in low for x in ["liga", "ligar"]):
             r = falar_casa("ligar", "")
-            enviar(de, "Tentei ligar 📺 - " + str(r))
+            enviar(de, "Tentei ligar a TV - " + str(r))
             return {"ok": True}
         if "tv" in low and any(x in low for x in ["desliga", "desligar"]):
             r = falar_casa("desligar", "")
@@ -160,8 +132,73 @@ async def webhook(request: Request):
 
         if any(x in low for x in ["academia", "treino", "treinar", "malhar"]):
             if any(x in low for x in ["vou na", "vou pra", "indo", "vou"]):
-                enviar(de, "Boa, Alexandre! 💪 Bora treinar forte! Quando terminar me conta como foi que eu anoto. Vai de perna, peito ou cardio hoje?")
+                enviar(de, "Boa, Alexandre! Bora treinar forte! Quando terminar me conta como foi que eu anoto. Vai de perna, peito ou cardio hoje?")
                 return {"ok": True}
-            if any(x in low for x in ["terminei", "acabei", "voltei", "depois"]):
-                enviar(de, "E ai, como foi o treino? 💪 Foi pesado? Me conta quantos km ou quanto tempo que eu ja calculo as calorias pra voce.")
+            if any(x in low for x in ["terminei", "acabei", "voltei", "depois", "terminamos"]):
+                enviar(de, "Combinado! Vai la na academia tranquilo, quando voltar a gente termina. Bom treino!")
                 return {"ok": True}
+            enviar(de, "Boa! Conta pra mim como foi o treino que eu anoto tudo.")
+            return {"ok": True}
+        if any(x in low for x in ["caminhei", "caminhada", "corri", "corrida"]):
+            nums = re.findall(r"(\d+[.,]?\d*)", texto)
+            km = float(nums[0].replace(",", ".")) if nums else 5.0
+            cal = int(PESO * km * 0.75)
+            enviar(de, f"Boa, Alexandre! {km} km = {cal} calorias. Orgulho de voce!")
+            return {"ok": True}
+
+        if any(x in low for x in ["desperta", "acorda", "alarme"]):
+            hm = re.search(r"(\d{1,2}):(\d{2})", texto)
+            if hm:
+                hora = hm.group(1).zfill(2) + ":" + hm.group(2)
+                r = falar_casa("alarme", hora)
+                enviar(de, "Pronto! " + str(r))
+                return {"ok": True}
+            mmin = re.search(r"em (\d+) minuto", low)
+            if mmin:
+                mins = int(mmin.group(1))
+                agora = datetime.datetime.now() + datetime.timedelta(minutes=mins)
+                hora = agora.strftime("%H:%M")
+                r = falar_casa("alarme", hora)
+                enviar(de, "Pronto! Vou te despertar em " + str(mins) + " min, as " + hora + " - " + str(r))
+                return {"ok": True}
+            enviar(de, "Que horas voce quer acordar? Manda assim: Me acorda as 07:30")
+            return {"ok": True}
+
+        if any(x in low for x in ["estou saindo", "to saindo", "vou sair"]):
+            r = falar_casa("modo_sair", "")
+            enviar(de, "Pode ir tranquilo, desliguei a TV aqui - " + str(r))
+            return {"ok": True}
+        if any(x in low for x in ["cheguei", "estou em casa"]):
+            r = falar_casa("modo_chegar", "")
+            enviar(de, "Bem-vindo de volta! - " + str(r))
+            return {"ok": True}
+
+        if "gastei" in low:
+            MEM["financas"].append(texto)
+            salvar(MEM)
+            enviar(de, "Anotei! Qual categoria? Mercado, casa, lazer ou outro?")
+            return {"ok": True}
+        if any(x in low for x in ["quanto gastei", "meus gastos", "salario"]):
+            enviar(de, f"Voce tem {len(MEM['financas'])} gastos anotados. Me fala quanto ganhou esse mes que eu fecho o resumo pra voce.")
+            return {"ok": True}
+        if any(x in low for x in ["abasteci", "gasolina", "combustivel"]):
+            nums = re.findall(r"(\d+[.,]?\d*)", texto)
+            if len(nums) >= 2:
+                litros = float(nums[0].replace(",", "."))
+                km = float(nums[1].replace(",", "."))
+                kml = round(km / litros, 1) if litros > 0 else 0
+                MEM["combustivel"].append({"litros": litros, "km": km, "kml": kml})
+                salvar(MEM)
+                enviar(de, f"Anotei! {litros} litros, {km} km = {kml} km/l")
+                return {"ok": True}
+            enviar(de, "Manda assim: Abasteci 40 litros, rodei 520 km")
+            return {"ok": True}
+
+        # FRASE LIVRE - SEM GENERICO, SEM "Entendi, voce disse:"
+        if "depois" in low and "terminamos" in low:
+            enviar(de, "Combinado! Vai la na academia tranquilo, quando voltar a gente termina. Bom treino!")
+            return {"ok": True}
+        enviar(de, "Entendi. Me conta mais um pouquinho, e sobre treino, TV, Wi-Fi ou outra coisa? Quero te ajudar certinho.")
+    except Exception as e:
+        print("Erro webhook:", e)
+    return {"ok": True}

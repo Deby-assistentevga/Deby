@@ -33,13 +33,7 @@ async def pensar_com_ia(de, texto):
     if not GEMINI_API_KEY:
         return None
     historico = memoria.get(de, [])[-8:]
-    prompt = f"""Você é a Deby, assistente do Alexandre, 100kg, 1.91m.
-Ajude com finanças, agenda, reuniões, lembretes, treino.
-Caloria caminhada: km * 100 * 0.75. Caloria corrida: km * 100 * 1.03.
-Responda curto, como 【entity-WhatsApp¦canonical_name=WhatsApp】, com emoji.
-Histórico: {historico}
-Mensagem: {texto}
-"""
+    prompt = f"""Voce e a Deby, assistente do Alexandre, 100kg, 1.91m. Ajude com financas, agenda, reunioes, lembretes, treino. Caloria caminhada: km * 100 * 0.75. Caloria corrida: km * 100 * 1.03. Responda curto, como 【entity-WhatsApp¦canonical_name=WhatsApp】, com emoji. Historico: {historico} Mensagem: {texto}"""
     url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={GEMINI_API_KEY}"
     try:
         async with httpx.AsyncClient(timeout=25) as client:
@@ -64,10 +58,9 @@ async def receive(request: Request):
         low = texto.lower()
         hora = datetime.now().hour
         logging.info(f"DE {de} TEXTO {texto}")
-
         em_bloqueio = hora >= HORA_BLOQUEIO_INICIO or hora < HORA_BLOQUEIO_FIM
         if em_bloqueio and de != "5535984025388":
-            resposta = "Oi! Sou a Deby 🐶 O Alexandre está indisponível agora, das 22h às 7h ele não recebe ligações nem chamadas. Deixa seu recado aqui que aviso ele de manhã."
+            resposta = "Oi! Sou a Deby. O Alexandre esta indisponivel agora, das 22h as 7h ele nao recebe ligacoes nem chamadas. Deixa seu recado aqui que aviso ele de manha."
         elif "caminhei" in low or "corri" in low:
             m_km = re.search(r"(\d+[.,]?\d*)\s*km", low)
             m_min = re.search(r"(\d+)\s*min", low)
@@ -77,13 +70,44 @@ async def receive(request: Request):
             calorias = int(km * PESO_USUARIO * fator)
             tipo = "corrida" if "corri" in low else "caminhada"
             ritmo = f"{minutos/km:.1f} min/km" if km > 0 else "sem ritmo"
-            resposta = f"Boa, Alexandre! Registrei sua {tipo} de {km}km em {minutos}min. Você gastou cerca de {calorias} calorias. Ritmo de {ritmo}. Orgulho de você 🐶"
+            resposta = f"Boa, Alexandre! Registrei sua {tipo} de {km}km em {minutos}min. Voce gastou cerca de {calorias} calorias. Ritmo de {ritmo}. Orgulho de voce"
         elif "gastei" in low or "gasto" in low:
             m_val = re.search(r"(\d+[.,]?\d*)", low)
             valor = float(m_val.group(1).replace(",", ".")) if m_val else 0
             financas.append({"item": texto, "valor": valor})
             total = sum(f["valor"] for f in financas)
-            resposta = f"Anotado! Gasto de R$ {valor:.2f}. Total de gastos registrados: R$ {total:.2f}. Quer que eu mostre o resumo?"
-        elif "saldo" in low or "finanças" in low or "financas" in low:
+            resposta = f"Anotado! Gasto de R$ {valor:.2f}. Total de gastos registrados: R$ {total:.2f}."
+        elif "saldo" in low or "financas" in low:
             total = sum(f["valor"] for f in financas)
-            resposta = f"Seu controle de finanças 🐶 Total registrado: R$ {total:.2f}
+            resposta = f"Seu controle de financas: Total registrado: R$ {total:.2f} em {len(financas)} lancamentos."
+        elif "reuniao" in low or "convite" in low:
+            resposta = "Vou criar seu convite! Me fala: qual o dia, hora e com quem? Exemplo: Reuniao amanha 14h com Joao."
+        elif "mostrar agenda" in low:
+            if not agenda:
+                resposta = "Sua agenda esta vazia por enquanto"
+            else:
+                resposta = "Sua agenda:\n" + "\n".join([f"- {a}" for a in agenda])
+        elif "agenda" in low or "agendar" in low or "lembrete" in low:
+            agenda.append(texto)
+            resposta = f"Anotado na sua agenda! {texto}. Vou te lembrar."
+        elif "wifi" in low or "quem esta" in low:
+            resposta = "Sobre o Wi-Fi: aqui da nuvem eu nao consigo enxergar sua rede. Para eu controlar quem esta no Wi-Fi, a gente precisa me colocar num computador dentro da sua casa depois."
+        else:
+            resposta = await pensar_com_ia(de, texto)
+            if not resposta:
+                if "oi" in low or "ola" in low or "deby" in low:
+                    resposta = "Oi! Eu sou a Deby. Estou online! Posso ajudar com agenda, financas, reuniao, lembretes, treino e bloqueio de chamadas das 22h as 7h."
+                else:
+                    resposta = f"Entendi! Voce disse: {texto}. Ja estou aprendendo com voce"
+        memoria.setdefault(de, []).append(f"Alexandre: {texto}\nDeby: {resposta}")
+        if len(memoria[de]) > 10:
+            memoria[de] = memoria[de][-10:]
+        url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
+        headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
+        payload = {"messaging_product": "whatsapp", "to": de, "type": "text", "text": {"body": resposta}}
+        async with httpx.AsyncClient(timeout=20) as client:
+            r = await client.post(url, headers=headers, json=payload)
+            logging.info(f"RESPOSTA META: {r.status_code} {r.text}")
+    except Exception as e:
+        logging.exception(f"ERRO: {e}")
+    return {"ok": True}

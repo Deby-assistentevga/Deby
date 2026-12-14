@@ -118,7 +118,16 @@ async def receive(request: Request):
             await enviar_texto(de, "Oi! Sou a Deby. O Alexandre esta dormindo, das 22h as 7h ele nao recebe ligacoes. Deixa seu recado.")
             return {"ok": True}
 
-        if "estou saindo" in low or "sair de casa" in low or "vou sair" in low:
+        # CORRIGIDO - ALARME AGORA CRIA DE VERDADE, NAO SO ANOTA
+        if "desperta" in low or "me acorda" in low or "acorda" in low:
+            m_hora = re.search(r"(\d{1,2})[:h](\d{2})", low)
+            if m_hora:
+                hora_alarme = f"{m_hora.group(1)}:{m_hora.group(2)}"
+                res = await mandar_para_casa("alarme", hora_alarme)
+                await enviar_texto(de, f"Pronto! Alarme criado para {hora_alarme} no Relogio do seu celular! ⏰🐶 {res}")
+            else:
+                await enviar_texto(de, "Que horas? Manda assim: Deby desperta as 7:18")
+        elif "estou saindo" in low or "sair de casa" in low or "vou sair" in low:
             res = await mandar_para_casa("modo_sair")
             await enviar_texto(de, f"Beleza, Alexandre! Desliguei tudo pra voce! TV desligada, casa em modo economia. {res} Quando voltar e so falar 'Deby, cheguei'. 🐶🏃")
         elif "cheguei" in low or "estou em casa" in low or "voltei pra casa" in low:
@@ -180,7 +189,7 @@ async def receive(request: Request):
         elif "agendar" in low or "agenda" in low:
             agenda.append(texto)
             await enviar_texto(de, f"Anotado na sua agenda! 📅 {texto}")
-        elif "lembra" in low or "lembrete" in low or "me acorda" in low or "desperta" in low:
+        elif "lembra" in low or "lembrete" in low:
             lembretes.append(texto)
             await enviar_texto(de, f"Vou te lembrar! ⏰ Anotei: {texto}.")
         elif "mostrar lista" in low or "lista de mercado" in low:
@@ -199,7 +208,7 @@ async def receive(request: Request):
             await enviar_texto(de, "Olha eu aqui! 🐶✨ Esse e meu avatar de hoje. Tenho dormindo, correndo e das financas!")
         elif "oi" in low or "ola" in low:
             await enviar_avatar(de, "oi")
-            await enviar_texto(de, "Oi, Alexandre! 🐶🐾 To aqui! Posso ajudar com treino, agenda, financas, lista de mercado, lembrete e ate controlar sua TV!")
+            await enviar_texto(de, "Oi, Alexandre! 🐶🐾 To aqui! Posso ajudar com treino, agenda, financas, lista de mercado, lembrete, alarme e ate controlar sua TV!")
         else:
             resposta = await pensar_com_ia(de, texto) or "To te ouvindo, Alexandre. Me conta mais."
             await enviar_texto(de, resposta)

@@ -27,7 +27,9 @@ def enviar_para_zap(para, texto):
     prod = "whats" + "app"
     corpo = {"messaging_product": prod, "to": para, "type": "text", "text": {"body": texto[:1500]}}
     try:
-        requests.post(url, headers=h, json=corpo, timeout=10)
+        r = requests.post(url, headers=h, json=corpo, timeout=10)
+        print("Zap status", r.status_code)
+        print("Zap resp", str(r.text)[:200])
     except Exception as e:
         print("Erro enviar")
 def conversa_ai(historico, texto):
@@ -69,6 +71,8 @@ async def recebe(request: Request):
     try:
         msg = corpo["entry"][0]["changes"][0]["value"]["messages"][0]
         de = msg["from"]
+        if len(de) == 12 and de.startswith("55"):
+            de = de[:4] + "9" + de[4:]
         texto = msg.get("text", {}).get("body", "").strip()
         if not texto:
             return {"ok": True}
@@ -110,43 +114,4 @@ async def recebe(request: Request):
             if "OK -" in resp:
                 enviar_para_zap(de, "Desliguei a TV, amor.")
             else:
-                enviar_para_zap(de, "Tentei e nao deu: " + resp)
-            return {"ok": True}
-        if tem_tv and "liga" in low:
-            resp = falar_casa("ligar", "")
-            if "OK -" in resp:
-                enviar_para_zap(de, "Liguei a TV, amor.")
-            else:
-                enviar_para_zap(de, "Tentei e nao deu: " + resp)
-            return {"ok": True}
-        if "wifi" in low:
-            resp = falar_casa("wifi", "")
-            enviar_para_zap(de, "Achei no Wi-Fi: " + resp)
-            return {"ok": True}
-        if "alarme" in low:
-            m = re.search(r"(\d{1,2}:\d{2})", texto)
-            if m:
-                resp = falar_casa("alarme", m.group(1))
-                enviar_para_zap(de, resp + ", amor.")
-            else:
-                enviar_para_zap(de, "Que horas, amor?")
-            return {"ok": True}
-        hist = HIST.get(de, [])
-        resp_ai = conversa_ai(hist, texto)
-        if not resp_ai:
-            if "cansado" in low:
-                resp_ai = "Descansa um pouco, amor. Quer que eu baixe a TV?"
-            elif texto.strip().lower() == "oi":
-                resp_ai = "Oi, meu amor! Chegou! Como foi la?"
-            elif "oi deby" in low:
-                resp_ai = "Oi, meu amor! Chegou! Como foi la?"
-            else:
-                resp_ai = "To aqui te ouvindo, amor. Me conta mais."
-        novo = hist + [{"role": "user", "text": texto}]
-        novo = novo + [{"role": "model", "text": resp_ai}]
-        HIST[de] = novo[-10:]
-        enviar_para_zap(de, resp_ai)
-        return {"ok": True}
-    except Exception as e:
-        print("Erro webhook")
-        return {"ok": True}
+                enviar_para_z

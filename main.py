@@ -1,4 +1,4 @@
-import os, json, re, urllib.request, datetime
+import os, json, re, urllib.request, urllib.error
 from fastapi import FastAPI, Request
 from fastapi.responses import PlainTextResponse
 import google.generativeai as genai
@@ -9,7 +9,7 @@ WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
 PHONE_ID = os.environ.get("PHONE_ID", "1451514254719509")
 VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "deby123")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-CASA_URL = os.environ.get("CASA_URL", "https://guidance-simon-carefully-configuration.trycloudflare.com")
+CASA_URL = os.environ.get("CASA_URL", "https://requests-madrid-nature-ultram.trycloudflare.com")
 PESO = float(os.environ.get("PESO", "100"))
 
 if GEMINI_KEY:
@@ -74,12 +74,14 @@ def home():
     return {"status": "Deby online"}
 
 @app.get("/webhook")
+@app.get("/webhook/whatsapp")
 def verificar(hub_mode: str = "", hub_verify_token: str = "", hub_challenge: str = ""):
     if hub_verify_token == VERIFY_TOKEN:
         return PlainTextResponse(hub_challenge)
     return PlainTextResponse("Erro", status_code=403)
 
 @app.post("/webhook")
+@app.post("/webhook/whatsapp")
 async def webhook(request: Request):
     data = await request.json()
     try:

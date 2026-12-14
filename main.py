@@ -12,7 +12,6 @@ PHONE_NUMBER_ID = os.getenv("PHONE_NUMBER_ID", "1451514254719509")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 PESO_USUARIO = float(os.getenv("PESO_USUARIO", "100"))
 
-# Controles da Deby
 financas = []
 agenda = []
 memoria = {}
@@ -66,7 +65,6 @@ async def receive(request: Request):
         hora = datetime.now().hour
         logging.info(f"DE {de} TEXTO {texto}")
 
-        # BLOQUEIO INTELIGENTE: 22h as 7h
         em_bloqueio = hora >= HORA_BLOQUEIO_INICIO or hora < HORA_BLOQUEIO_FIM
         if em_bloqueio and de != "5535984025388":
             resposta = "Oi! Sou a Deby 🐶 O Alexandre está indisponível agora, das 22h às 7h ele não recebe ligações nem chamadas. Deixa seu recado aqui que aviso ele de manhã."
@@ -78,43 +76,14 @@ async def receive(request: Request):
             fator = 1.03 if "corri" in low else 0.75
             calorias = int(km * PESO_USUARIO * fator)
             tipo = "corrida" if "corri" in low else "caminhada"
-            resposta = f"Boa, Alexandre! 🏃 Registrei sua {tipo} de {km}km em {minutos}min. Você gastou cerca de {calorias} calorias. Ritmo de {minutos/km:.1f} min/km. Orgulho de você 🐶"
+            ritmo = f"{minutos/km:.1f} min/km" if km > 0 else "sem ritmo"
+            resposta = f"Boa, Alexandre! Registrei sua {tipo} de {km}km em {minutos}min. Você gastou cerca de {calorias} calorias. Ritmo de {ritmo}. Orgulho de você 🐶"
         elif "gastei" in low or "gasto" in low:
             m_val = re.search(r"(\d+[.,]?\d*)", low)
             valor = float(m_val.group(1).replace(",", ".")) if m_val else 0
             financas.append({"item": texto, "valor": valor})
             total = sum(f["valor"] for f in financas)
-            resposta = f"Anotado! 💰 Gasto de R$ {valor:.2f}. Total de gastos registrados: R$ {total:.2f}. Quer que eu mostre o resumo?"
+            resposta = f"Anotado! Gasto de R$ {valor:.2f}. Total de gastos registrados: R$ {total:.2f}. Quer que eu mostre o resumo?"
         elif "saldo" in low or "finanças" in low or "financas" in low:
             total = sum(f["valor"] for f in financas)
-            resposta = f"Seu controle de finanças 🐶💰 Total registrado: R$ {total:.2f} em {len(financas)} lançamentos. Manda 'gastei 50 no mercado' para anotar mais."
-        elif "reunião" in low or "reuniao" in low or "convite" in low:
-            resposta = "Vou criar seu convite! 🗓️ Me fala: qual o dia, hora e com quem? Exemplo: 'Reunião amanhã 14h com João'. Já deixo o link do Google Meet pronto para você enviar."
-        elif "agenda" in low or "agendar" in low or "lembrete" in low:
-            agenda.append(texto)
-            resposta = f"Anotado na sua agenda! 📅 {texto}. Vou te lembrar. Para ver tudo, manda 'mostrar agenda'."
-        elif "mostrar agenda" in low:
-            if not agenda:
-                resposta = "Sua agenda está vazia por enquanto 🐶"
-            else:
-                resposta = "Sua agenda 📅:\n" + "\n".join([f"- {a}" for a in agenda])
-        elif "wifi" in low or "wi-fi" in low or "quem está" in low:
-            resposta = "Sobre o Wi-Fi 🐶: aqui da nuvem eu não consigo enxergar sua rede. Para eu controlar quem está no Wi-Fi, a gente precisa me colocar num computador dentro da sua casa depois. Por enquanto eu controlo quem fala com você pelo número aqui no WhatsApp."
-        else:
-            resposta = await pensar_com_ia(de, texto)
-            if not resposta:
-                if "oi" in low or "ola" in low or "deby" in low:
-                    resposta = "Oi! Eu sou a Deby 🐶✨ Estou online! Posso ajudar com agenda, finanças, reunião, lembretes, treino e bloqueio de chamadas das 22h às 7h."
-                else:
-                    resposta = f"Entendi! Você disse: {texto}. Já estou aprendendo com você 🐶"
-
-        memoria.setdefault(de, []).append(f"Alexandre: {texto}\nDeby: {resposta}")
-        url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
-        headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
-        payload = {"messaging_product": "whatsapp", "to": de, "type": "text", "text": {"body": resposta}}
-        async with httpx.AsyncClient(timeout=20) as client:
-            r = await client.post(url, headers=headers, json=payload)
-            logging.info(f"RESPOSTA META: {r.status_code} {r.text}")
-    except Exception as e:
-        logging.exception(f"ERRO: {e}")
-    return {"ok": True}
+            resposta = f"Seu controle de finanças 🐶 Total registrado: R$ {total:.2f}

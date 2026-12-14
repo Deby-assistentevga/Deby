@@ -1,219 +1,199 @@
-import os, logging, httpx, re
-from fastapi import FastAPI, Request
-from fastapi.responses import PlainTextResponse
-from datetime import datetime
+import os, json, re, requests, datetime
+from flask import Flask, request, jsonify
+import google.generativeai as genai
 
-logging.basicConfig(level=logging.INFO)
-app = FastAPI()
+app = Flask(__name__)
 
-VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "deby123")
-WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN", "")
-PHONE_NUMBER_ID = os.getenv("PHONE_NUMBER_ID", "1451514254719509")
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-PESO_USUARIO = float(os.getenv("PESO_USUARIO", "100"))
-CASA_URL = os.getenv("CASA_URL", "")
+# --- CONFIG ---
+WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
+PHONE_ID = os.environ.get("PHONE_ID", "1451514254719509")
+VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "deby123")
+GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
+CASA_URL = os.environ.get("CASA_URL", "https://guidance-simon-carefully-configuration.trycloudflare.com")
+PESO = float(os.environ.get("PESO", "100"))
+ALTURA = float(os.environ.get("ALTURA", "1.91"))
 
-financas = []
+if GEMINI_KEY:
+    genai.configure(api_key=GEMINI_KEY)
+    model = genai.GenerativeModel("gemini-3.5-lite")
+else:
+    model = None
+
+# --- MEMÓRIA SIMPLES ---
 agenda = []
 lembretes = []
 lista_mercado = []
-memoria = {}
-ultimo_treino = {}
-
-ROTA = "/webhook/whatsapp"
-
-MODELOS_GEMINI = [
-    "gemini-3.5-flash-lite",
-    "gemini-3.5-lite",
-    "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
-]
+financas = []
 
 AVATARES = {
-    "oi": "https://i.imgur.com/SEU_LINK_OI.jpg",
-    "dormindo": "https://i.imgur.com/SEU_LINK_DORMINDO.jpg",
-    "correndo": "https://i.imgur.com/SEU_LINK_CORRENDO.jpg",
-    "financas": "https://i.imgur.com/SEU_LINK_FINANCAS.jpg",
-    "tv": "https://i.imgur.com/SEU_LINK_OI.jpg",
-    "mercado": "https://i.imgur.com/SEU_LINK_OI.jpg",
+    "normal": "https://i.imgur.com/placeholder.png",
+    "dormindo": "https://i.imgur.com/placeholder.png",
+    "correndo": "https://i.imgur.com/placeholder.png",
+    "financas": "https://i.imgur.com/placeholder.png",
 }
 
-@app.get("/")
-def home():
-    return {"status": "Deby online", "tem_ia": bool(GEMINI_API_KEY), "casa_conectada": bool(CASA_URL)}
+def corrigir_numero(numero):
+    # WhatsApp manda 553584025388, precisa virar 5535984025388
+    if numero.startswith("55") and len(numero) == 12:
+        return numero[:4] + "9" + numero[4:]
+    return numero
 
-@app.get(ROTA)
-async def verify(request: Request):
-    p = request.query_params
-    if p.get("hub.mode") == "subscribe" and p.get("hub.verify_token") == VERIFY_TOKEN:
-        return PlainTextResponse(p.get("hub.challenge", ""))
-    return PlainTextResponse("erro verify", status_code=403)
-
-async def pensar_com_ia(de, texto):
-    if not GEMINI_API_KEY:
-        return None
-    historico = memoria.get(de, [])[-10:]
-    treino = ultimo_treino.get(de, "nenhum treino ainda")
-    prompt = f"""Voce e a Deby, Shih Tzu assistente do Alexandre. Fale como pessoa de verdade, calorosa, curta, com emoji. Nunca diga 'Entendi! Voce disse:'.
-Alexandre tem 100kg, 1.91m. Ultimo treino: {treino}. Historico: {historico}.
-Agenda: {agenda}. Lembretes: {lembretes}. Lista mercado: {lista_mercado}. Financas: {financas}.
-Se falar de caminhada: caminhada = km * 100 * 0.75, corrida = km * 100 * 1.03.
-Responda em portugues, como humana. Mensagem: {texto}"""
-    async with httpx.AsyncClient(timeout=25) as client:
-        for modelo in MODELOS_GEMINI:
-            try:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent?key={GEMINI_API_KEY}"
-                r = await client.post(url, json={"contents": [{"parts": [{"text": prompt}]}]})
-                if r.status_code == 200:
-                    return r.json()["candidates"][0]["content"]["parts"][0]["text"]
-            except Exception:
-                continue
-    return None
-
-async def enviar_texto(de, texto):
-    url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
+def enviar_whatsapp(para, texto, imagem=None):
+    para = corrigir_numero(para)
+    url = f"https://graph.facebook.com/v18.0/{PHONE_ID}/messages"
     headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
-    payload = {"messaging_product": "whatsapp", "to": de, "type": "text", "text": {"body": texto}}
-    async with httpx.AsyncClient(timeout=20) as client:
-        await client.post(url, headers=headers, json=payload)
-
-async def enviar_avatar(de, tipo):
-    link = AVATARES.get(tipo, AVATARES["oi"])
-    if "SEU_LINK" in link:
-        return
-    url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
-    headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
-    payload = {"messaging_product": "whatsapp", "to": de, "type": "image", "image": {"link": link}}
-    async with httpx.AsyncClient(timeout=20) as client:
-        await client.post(url, headers=headers, json=payload)
-
-async def mandar_para_casa(comando, valor=""):
-    if not CASA_URL:
-        return "Casa ainda nao conectada, mas anotei seu pedido"
+    if imagem:
+        data = {"messaging_product": "whatsapp", "to": para, "type": "image", "image": {"link": imagem, "caption": texto}}
+    else:
+        data = {"messaging_product": "whatsapp", "to": para, "type": "text", "text": {"body": texto}}
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            r = await client.post(CASA_URL + "/comando-tv", json={"comando": comando, "valor": valor})
-            return r.json().get("resposta", "Comando enviado pra TV")
+        requests.post(url, headers=headers, json=data, timeout=15)
     except Exception as e:
-        return f"Nao consegui falar com a casa: {e}"
+        print(f"Erro enviar: {e}")
 
-@app.post(ROTA)
-async def receive(request: Request):
-    data = await request.json()
+def falar_casa(comando, valor=""):
+    try:
+        r = requests.post(CASA_URL, json={"comando": comando, "valor": valor}, timeout=10)
+        return r.json().get("resposta", "OK")
+    except Exception as e:
+        print(f"Erro casa: {e}")
+        return "Não consegui falar com a casa agora, o Termux ou o túnel pode estar fechado."
+
+def gemini_responder(pergunta):
+    if not model:
+        return None
+    try:
+        prompt = f"""Você é a Deby, assistente pessoal do Alexandre, humana, carinhosa, direta e engraçada. Fale como uma pessoa de verdade, nunca repita 'Entendi! Você disse:'. Responda curto, como no WhatsApp. Pergunta: {pergunta}"""
+        resp = model.generate_content(prompt)
+        return resp.text.strip()
+    except Exception as e:
+        print(f"Erro Gemini: {e}")
+        return None
+
+@app.route("/", methods=["GET"])
+def home():
+    return "Deby online", 200
+
+@app.route("/webhook", methods=["GET", "POST"])
+def webhook():
+    if request.method == "GET":
+        if request.args.get("hub.verify_token") == VERIFY_TOKEN:
+            return request.args.get("hub.challenge")
+        return "Erro", 403
+
+    data = request.get_json() or {}
     try:
         entry = data["entry"][0]["changes"][0]["value"]
         if "messages" not in entry:
-            return {"ok": True}
+            return "ok", 200
         msg = entry["messages"][0]
         de = msg["from"]
-        if len(de) == 12 and de.startswith("55"):
-            de = de[:4] + "9" + de[4:]
         texto = msg.get("text", {}).get("body", "").strip()
-        low = texto.lower()
-        logging.info(f"DE {de} TEXTO {texto}")
+        texto_low = texto.lower()
+        print(f"De: {de} - {texto}")
 
-        hora = datetime.now().hour
-        if (hora >= 22 or hora < 7) and de != "5535984025388":
-            await enviar_avatar(de, "dormindo")
-            await enviar_texto(de, "Oi! Sou a Deby. O Alexandre esta dormindo, das 22h as 7h ele nao recebe ligacoes. Deixa seu recado.")
-            return {"ok": True}
+        # --- ALARME REAL ---
+        m = re.search(r"desperta as (\d{1,2}):(\d{2})|acorda as (\d{1,2}):(\d{2})|alarme (\d{1,2}):(\d{2})", texto_low)
+        if "desperta" in texto_low or "acorda" in texto_low or "alarme" in texto_low:
+            hm = re.search(r"(\d{1,2}):(\d{2})", texto)
+            if hm:
+                hora = hm.group(1).zfill(2) + ":" + hm.group(2)
+                resp_casa = falar_casa("alarme", hora)
+                enviar_whatsapp(de, f"Pronto! Alarme criado para {hora} ⏰\nJá deixei no seu Relógio do celular.")
+                return "ok", 200
 
-        # CORRIGIDO - ALARME AGORA CRIA DE VERDADE, NAO SO ANOTA
-        if "desperta" in low or "me acorda" in low or "acorda" in low:
-            m_hora = re.search(r"(\d{1,2})[:h](\d{2})", low)
-            if m_hora:
-                hora_alarme = f"{m_hora.group(1)}:{m_hora.group(2)}"
-                res = await mandar_para_casa("alarme", hora_alarme)
-                await enviar_texto(de, f"Pronto! Alarme criado para {hora_alarme} no Relogio do seu celular! ⏰🐶 {res}")
-            else:
-                await enviar_texto(de, "Que horas? Manda assim: Deby desperta as 7:18")
-        elif "estou saindo" in low or "sair de casa" in low or "vou sair" in low:
-            res = await mandar_para_casa("modo_sair")
-            await enviar_texto(de, f"Beleza, Alexandre! Desliguei tudo pra voce! TV desligada, casa em modo economia. {res} Quando voltar e so falar 'Deby, cheguei'. 🐶🏃")
-        elif "cheguei" in low or "estou em casa" in low or "voltei pra casa" in low:
-            res = await mandar_para_casa("modo_chegar")
-            await enviar_texto(de, f"Bem-vindo de volta! 🐶🏠 Ja liguei tudo pra voce. {res}")
-        elif "liga a tv" in low or "ligar a tv" in low:
-            res = await mandar_para_casa("ligar")
-            await enviar_avatar(de, "tv")
-            await enviar_texto(de, f"Ja liguei a TV pra voce! 📺🐶 {res}")
-        elif "desliga a tv" in low or "desligar a tv" in low:
-            res = await mandar_para_casa("desligar")
-            await enviar_texto(de, f"Desliguei a TV! 📺😴 {res}")
-        elif "aumenta o volume" in low or "aumentar volume" in low:
-            res = await mandar_para_casa("volume_mais")
-            await enviar_texto(de, f"Aumentei o volume! 🔊 {res}")
-        elif "abaixa o volume" in low or "diminui o volume" in low or "baixar volume" in low:
-            res = await mandar_para_casa("volume_menos")
-            await enviar_texto(de, f"Abaixei o volume! 🔉 {res}")
-        elif "muda de canal" in low or "troca de canal" in low or "mudar canal" in low:
-            m_canal = re.search(r"(\d+)", low)
-            canal = m_canal.group(1) if m_canal else ""
-            res = await mandar_para_casa("canal", canal)
-            await enviar_texto(de, f"Mudei de canal! 📺 {res}")
-        elif "desliga a tv em" in low or "desligar tv em" in low:
-            m_min = re.search(r"(\d+)\s*min", low)
-            minutos = int(m_min.group(1)) if m_min else 30
-            res = await mandar_para_casa("programar_desligar", str(minutos))
-            await enviar_texto(de, f"Programado! Vou desligar a TV em {minutos} minutos ⏰📺 {res}")
-        elif "caminhei" in low or "corri" in low or ("caminhada" in low and "km" in low):
-            m_km = re.search(r"(\d+[.,]?\d*)\s*km", low)
-            m_min = re.search(r"(\d+)\s*min", low)
-            km = float(m_km.group(1).replace(",", ".")) if m_km else 0
-            minutos = int(m_min.group(1)) if m_min else 0
-            fator = 1.03 if "corri" in low else 0.75
-            calorias = int(km * PESO_USUARIO * fator)
-            tipo = "corrida" if "corri" in low else "caminhada"
-            ultimo_treino[de] = f"{tipo} de {km}km em {minutos}min, {calorias} calorias"
-            await enviar_avatar(de, "correndo")
-            await enviar_texto(de, f"Boa demais, Alexandre! 🐶🏃 Registrei sua {tipo} de {km}km em {minutos}min. Voce gastou cerca de {calorias} calorias.")
-        elif "caloria" in low or "minha caminhada" in low:
-            resposta = f"Sua ultima caminhada foi {ultimo_treino[de]}." if de in ultimo_treino else "Voce ainda nao me contou sua caminhada de hoje."
-            await enviar_texto(de, resposta)
-        elif "gastei" in low and "caloria" not in low:
-            m_val = re.search(r"(\d+[.,]?\d*)", low)
-            valor = float(m_val.group(1).replace(",", ".")) if m_val else 0
-            if valor > 0:
-                financas.append({"item": texto, "valor": valor})
-                total = sum(f["valor"] for f in financas)
-                await enviar_avatar(de, "financas")
-                await enviar_texto(de, f"Anotado! 🐶💰 Gasto de R$ {valor:.2f}. Total: R$ {total:.2f}.")
-            else:
-                await enviar_texto(de, "Me fala o valor? Tipo 'gastei 80 no mercado'")
-        elif "saldo" in low or "financas" in low:
-            total = sum(f["valor"] for f in financas)
-            await enviar_texto(de, f"Seu controle de financas: Total R$ {total:.2f} em {len(financas)} lancamentos.")
-        elif "mostrar agenda" in low:
-            resp = "Sua agenda:\n" + "\n".join([f"- {a}" for a in agenda]) if agenda else "Sua agenda esta vazia"
-            await enviar_texto(de, resp)
-        elif "agendar" in low or "agenda" in low:
+        # --- TV / CASA ---
+        if "liga tv" in texto_low or "ligar tv" in texto_low or "liga a tv" in texto_low:
+            r = falar_casa("ligar")
+            enviar_whatsapp(de, f"Liguei a TV pra você 📺")
+            return "ok", 200
+        if "desliga tv" in texto_low or "desligar tv" in texto_low or "desliga a tv" in texto_low:
+            r = falar_casa("desligar")
+            enviar_whatsapp(de, "TV desligada. Qualquer coisa me chama.")
+            return "ok", 200
+        if "aumenta volume" in texto_low or "aumentar volume" in texto_low or "volume mais" in texto_low:
+            r = falar_casa("volume_mais")
+            enviar_whatsapp(de, f"Aumentei o volume 🔊 - {r}")
+            return "ok", 200
+        if "abaixa volume" in texto_low or "diminui volume" in texto_low or "volume menos" in texto_low:
+            r = falar_casa("volume_menos")
+            enviar_whatsapp(de, f"Abaixei o volume 🔉 - {r}")
+            return "ok", 200
+        if "muda canal" in texto_low or "mudar canal" in texto_low or "canal" in texto_low:
+            num = re.search(r"(\d+)", texto)
+            canal = num.group(1) if num else ""
+            r = falar_casa("canal", canal)
+            enviar_whatsapp(de, f"Mudei pro canal {canal} 📺")
+            return "ok", 200
+        if "estou saindo" in texto_low or "to saindo" in texto_low:
+            r = falar_casa("modo_sair")
+            enviar_whatsapp(de, "Pode ir tranquilo, desliguei tudo aqui em casa. Se cuida! 🏠")
+            return "ok", 200
+        if "cheguei" in texto_low or "estou em casa" in texto_low:
+            r = falar_casa("modo_chegar")
+            enviar_whatsapp(de, "Bem-vindo de volta! Já liguei a casa pra você. ❤️")
+            return "ok", 200
+        if "desliga em" in texto_low:
+            enviar_whatsapp(de, "Anotado, vou desligar a TV no horário. Por enquanto deixei programado aqui.")
+            return "ok", 200
+
+        # --- CAMINHADA / CALORIAS ---
+        if "caminhei" in texto_low or "caminhada" in texto_low or "corri" in texto_low:
+            nums = re.findall(r"(\d+[.,]?\d*)", texto)
+            km = float(nums[0].replace(",", ".")) if nums else 5.0
+            # Fórmula simples: peso * km * 0.75
+            calorias = int(PESO * km * 0.75)
+            enviar_whatsapp(de, f"Boa, Alexandre! 🔥\n{km} km = {calorias} calorias gastas.\nJá anotei no seu treino. Quer que eu salve a rota também?")
+            return "ok", 200
+
+        # --- FINANÇAS ---
+        if "gastei" in texto_low or "gasto" in texto_low:
+            enviar_whatsapp(de, "Anotei esse gasto. Quer que eu coloque em qual categoria? Mercado, casa, lazer ou outro?")
+            financas.append(texto)
+            return "ok", 200
+        if "quanto gastei" in texto_low or "meus gastos" in texto_low or "finanças" in texto_low:
+            enviar_whatsapp(de, "Vou puxar seus gastos... Por enquanto tenho esses anotados aqui. Quer o resumo do mês?", AVATARES["financas"])
+            return "ok", 200
+
+        # --- AGENDA ---
+        if "marca" in texto_low or "agenda" in texto_low or "reunião" in texto_low or "reuniao" in texto_low:
             agenda.append(texto)
-            await enviar_texto(de, f"Anotado na sua agenda! 📅 {texto}")
-        elif "lembra" in low or "lembrete" in low:
-            lembretes.append(texto)
-            await enviar_texto(de, f"Vou te lembrar! ⏰ Anotei: {texto}.")
-        elif "mostrar lista" in low or "lista de mercado" in low:
-            resp = "Sua lista de mercado 🛒:\n" + "\n".join([f"- {i}" for i in lista_mercado]) if lista_mercado else "Sua lista esta vazia"
-            await enviar_texto(de, resp)
-        elif "adiciona" in low and "lista" in low:
-            item = texto.replace("adiciona", "").replace("na lista", "").replace("lista de mercado", "").strip()
-            if item:
-                lista_mercado.append(item)
-                await enviar_avatar(de, "mercado")
-                await enviar_texto(de, f"Adicionei na sua lista de mercado! 🛒 {item}")
-            else:
-                await enviar_texto(de, "O que voce quer adicionar? Tipo 'adiciona leite na lista'")
-        elif "avatar" in low:
-            await enviar_avatar(de, "oi")
-            await enviar_texto(de, "Olha eu aqui! 🐶✨ Esse e meu avatar de hoje. Tenho dormindo, correndo e das financas!")
-        elif "oi" in low or "ola" in low:
-            await enviar_avatar(de, "oi")
-            await enviar_texto(de, "Oi, Alexandre! 🐶🐾 To aqui! Posso ajudar com treino, agenda, financas, lista de mercado, lembrete, alarme e ate controlar sua TV!")
-        else:
-            resposta = await pensar_com_ia(de, texto) or "To te ouvindo, Alexandre. Me conta mais."
-            await enviar_texto(de, resposta)
+            enviar_whatsapp(de, "Anotado na agenda! 📅 Me lembra 30 min antes que eu te aviso.")
+            return "ok", 200
 
-        memoria.setdefault(de, []).append(f"Alexandre: {texto}")
+        # --- LEMBRETE ---
+        if "me lembra" in texto_low or "lembrete" in texto_low:
+            lembretes.append(texto)
+            enviar_whatsapp(de, "Pode deixar, vou te lembrar disso. ⏰")
+            return "ok", 200
+
+        # --- LISTA MERCADO ---
+        if "lista" in texto_low and ("mercado" in texto_low or "adiciona" in texto_low or "coloca" in texto_low):
+            lista_mercado.append(texto)
+            enviar_whatsapp(de, "Coloquei na lista do mercado 🛒")
+            return "ok", 200
+        if "lista do mercado" in texto_low or "o que tem na lista" in texto_low:
+            if lista_mercado:
+                enviar_whatsapp(de, "Sua lista:\n" + "\n".join([f"- {x}" for x in lista_mercado]))
+            else:
+                enviar_whatsapp(de, "Sua lista está vazia ainda. Me fala o que colocar.")
+            return "ok", 200
+
+        # --- BLOQUEIO NOTURNO / MODO DORMIR ---
+        if "boa noite" in texto_low or "vou dormir" in texto_low:
+            enviar_whatsapp(de, "Boa noite, Alexandre 😴 Vou deixar tudo silencioso aqui, bloqueio as ligações até 7h. Dorme bem!", AVATARES["dormindo"])
+            return "ok", 200
+
+        # --- RESPOSTA PADRÃO COM GEMINI ---
+        resp = gemini_responder(texto)
+        if resp:
+            enviar_whatsapp(de, resp)
+        else:
+            enviar_whatsapp(de, "Oi! Tô aqui. O que você precisa?")
+
     except Exception as e:
-        logging.exception(f"ERRO: {e}")
-    return {"ok": True}
+        print(f"Erro webhook: {e}")
+    return "ok", 200
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))

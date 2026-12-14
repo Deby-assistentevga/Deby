@@ -16,46 +16,37 @@ HIST = {}
 def falar_casa(cmd, valor=""):
     if not CASA_URL:
         return "Casa desligada"
-    try:
-        r = requests.post(CASA_URL, json={"comando": cmd, "valor": valor}, timeout=8)
-        return str(r.json().get("resposta", "Sem resposta"))
-    except Exception as e:
-        return "Casa nao respondeu"
+    r = requests.post(CASA_URL, json={"comando": cmd, "valor": valor}, timeout=8)
+    return str(r.json().get("resposta", "Sem resposta"))
 def enviar_para_zap(para, texto):
     url = "https://graph.facebook.com/v21.0/me/messages"
     h = {"Authorization": "Bearer " + TOKEN_ZAP, "Content-Type": "application/json"}
     prod = "whats" + "app"
     corpo = {"messaging_product": prod, "to": para, "type": "text", "text": {"body": texto[:1500]}}
-    try:
-        r = requests.post(url, headers=h, json=corpo, timeout=10)
-        print("Zap status", r.status_code)
-        print("Zap resp", str(r.text)[:200])
-    except Exception as e:
-        print("Erro enviar")
+    r = requests.post(url, headers=h, json=corpo, timeout=10)
+    print("Zap status", r.status_code)
+    print("Zap resp", str(r.text)[:200])
+    return True
 def conversa_ai(historico, texto):
     if not CHAVE_AI:
         return None
-    try:
-        url = "https://generativelanguage.googleapis.com/v1beta/models/" + MODELO + ":generateContent?key=" + CHAVE_AI
-        partes = []
-        for m in historico[-6:]:
-            item = {"role": m["role"], "parts": [{"text": m["text"]}]}
-            partes.append(item)
-        item2 = {"role": "user", "parts": [{"text": texto}]}
-        partes.append(item2)
-        instrucao = "Voce e Deby, Shih Tzu carinhosa. Fala como gente, curta. Nunca invente que fez algo."
-        corpo = {"system_instruction": {"parts": [{"text": instrucao}]}, "contents": partes}
-        r = requests.post(url, json=corpo, timeout=15)
-        print("AI status", r.status_code)
-        j = r.json()
-        if "candidates" not in j:
-            print("AI erro")
-            return None
-        p = j["candidates"][0]["content"]["parts"][0]["text"]
-        return p
-    except Exception as e:
+    url = "https://generativelanguage.googleapis.com/v1beta/models/" + MODELO + ":generateContent?key=" + CHAVE_AI
+    partes = []
+    for m in historico[-6:]:
+        item = {"role": m["role"], "parts": [{"text": m["text"]}]}
+        partes.append(item)
+    item2 = {"role": "user", "parts": [{"text": texto}]}
+    partes.append(item2)
+    instrucao = "Voce e Deby, Shih Tzu carinhosa. Fala como gente, curta. Nunca invente que fez algo."
+    corpo = {"system_instruction": {"parts": [{"text": instrucao}]}, "contents": partes}
+    r = requests.post(url, json=corpo, timeout=15)
+    print("AI status", r.status_code)
+    j = r.json()
+    if "candidates" not in j:
         print("AI erro")
         return None
+    p = j["candidates"][0]["content"]["parts"][0]["text"]
+    return p
 @app.get("/")
 def home():
     return {"status": "Deby online"}
@@ -114,4 +105,43 @@ async def recebe(request: Request):
             if "OK -" in resp:
                 enviar_para_zap(de, "Desliguei a TV, amor.")
             else:
-                enviar_para_z
+                enviar_para_zap(de, "Tentei e nao deu: " + resp)
+            return {"ok": True}
+        if tem_tv and "liga" in low:
+            resp = falar_casa("ligar", "")
+            if "OK -" in resp:
+                enviar_para_zap(de, "Liguei a TV, amor.")
+            else:
+                enviar_para_zap(de, "Tentei e nao deu: " + resp)
+            return {"ok": True}
+        if "wifi" in low:
+            resp = falar_casa("wifi", "")
+            enviar_para_zap(de, "Achei no Wi-Fi: " + resp)
+            return {"ok": True}
+        if "alarme" in low:
+            m = re.search(r"(\d{1,2}:\d{2})", texto)
+            if m:
+                resp = falar_casa("alarme", m.group(1))
+                enviar_para_zap(de, resp + ", amor.")
+            else:
+                enviar_para_zap(de, "Que horas, amor?")
+            return {"ok": True}
+        hist = HIST.get(de, [])
+        resp_ai = conversa_ai(hist, texto)
+        if not resp_ai:
+            if "cansado" in low:
+                resp_ai = "Descansa um pouco, amor. Quer que eu baixe a TV?"
+            elif texto.strip().lower() == "oi":
+                resp_ai = "Oi, meu amor! Chegou! Como foi la?"
+            elif "oi deby" in low:
+                resp_ai = "Oi, meu amor! Chegou! Como foi la?"
+            else:
+                resp_ai = "To aqui te ouvindo, amor. Me conta mais."
+        novo = hist + [{"role": "user", "text": texto}]
+        novo = novo + [{"role": "model", "text": resp_ai}]
+        HIST[de] = novo[-10:]
+        enviar_para_zap(de, resp_ai)
+        return {"ok": True}
+    except Exception as e:
+        print("Erro webhook")
+        return {"ok": True}

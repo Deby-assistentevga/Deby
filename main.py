@@ -6,15 +6,15 @@ from fastapi.responses import PlainTextResponse
 
 app = FastAPI()
 
-# Limpa token e IDs - tira espaço e caractere invisível que vem do copiar do 【entity-Meta¦canonical_name=Meta】
-TOKEN_ZAP = (os.getenv("TOKEN_ZAP") or "").strip()
+# --- Limpa tudo que vem do Render (tira espaço e caractere invisível do copiar) ---
+TOKEN_ZAP = (os.getenv("TOKEN_ZAP") or os.getenv("WHATSAPP_TOKEN") or "").strip()
 _bruto_phone = os.getenv("PHONE_NUMBER_ID") or os.getenv("PHONE_ID") or ""
 PHONE_ID = "".join(c for c in _bruto_phone if c.isdigit())
-VERIFY = (os.getenv("VERIFY") or "deby123").strip()
-CHAVE_AI = (os.getenv("CHAVE_AI") or "").strip()
+VERIFY = (os.getenv("VERIFY") or os.getenv("VERIFY_TOKEN") or "deby123").strip()
+CHAVE_AI = (os.getenv("CHAVE_AI") or os.getenv("GEMINI_API_KEY") or os.getenv("GEMINI") or os.getenv("GOOGLE_API_KEY") or "").strip()
 CASA_URL = (os.getenv("CASA_URL") or "").strip().rstrip("/")
 
-print(f"Deby iniciada - PHONE_ID limpo: {PHONE_ID} - CASA: {CASA_URL}", flush=True)
+print(f"Deby iniciada - PHONE_ID: {PHONE_ID} - CASA: {CASA_URL}", flush=True)
 
 def enviar_zap(para, texto):
     url = f"https://graph.facebook.com/v21.0/{PHONE_ID}/messages"
@@ -76,8 +76,6 @@ async def receber(request: Request):
         print(f"De {de} {texto}", flush=True)
         if not texto:
             return {"ok": True}
-
-        # Comando de TV via casa
         if "tv" in texto.lower() and CASA_URL:
             try:
                 if "aumenta" in texto.lower() or "mais" in texto.lower():
@@ -86,7 +84,6 @@ async def receber(request: Request):
                     requests.post(f"{CASA_URL}/tv/volume", json={"acao": "abaixar"}, timeout=5)
             except Exception as e:
                 print(f"Erro casa {e}", flush=True)
-
         resposta = perguntar_ai(texto)
         enviar_zap(de, resposta)
     except Exception as e:

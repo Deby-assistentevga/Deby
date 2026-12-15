@@ -2,7 +2,6 @@ import os
 import requests
 from fastapi import FastAPI, Request
 from fastapi.responses import PlainTextResponse
-import google.generativeai as genai
 
 app = FastAPI()
 
@@ -11,12 +10,6 @@ PHONE_ID = os.getenv("PHONE_NUMBER_ID") or os.getenv("PHONE_ID") or ""
 VERIFY = os.getenv("VERIFY", "deby123")
 CHAVE_AI = os.getenv("CHAVE_AI", "")
 CASA_URL = os.getenv("CASA_URL", "")
-
-if CHAVE_AI:
-    genai.configure(api_key=CHAVE_AI)
-    model = genai.GenerativeModel("gemini-2.0-flash-lite")
-else:
-    model = None
 
 def enviar_zap(para, texto):
     url = f"https://graph.facebook.com/v21.0/{PHONE_ID}/messages"
@@ -36,12 +29,18 @@ def enviar_zap(para, texto):
     return r
 
 def perguntar_ai(pergunta):
-    if not model:
+    if not CHAVE_AI:
         return "Oi! Sou a Deby, como posso ajudar?"
     try:
-        resp = model.generate_content(f"Você é a Deby, assistente simpática e direta, fala como amiga, sem repetir menu. Usuário disse: {pergunta}")
-        print(f"AI status 200", flush=True)
-        return resp.text
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-lite:generateContent?key={CHAVE_AI}"
+        dados = {
+            "contents": [{"parts": [{"text": f"Você é a Deby, assistente simpática e direta, fala como amiga, sem repetir menu. Usuário disse: {pergunta}"}]}]
+        }
+        r = requests.post(url, json=dados, timeout=20)
+        print(f"AI status {r.status_code}", flush=True)
+        if r.status_code == 200:
+            return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+        return "Oi! Entendi, pode me falar mais um pouco?"
     except Exception as e:
         print(f"AI erro {e}", flush=True)
         return "Oi! Entendi, pode me falar mais um pouco?"
@@ -71,7 +70,6 @@ async def receber(request: Request):
         print(f"De {de} {texto}", flush=True)
         if not texto:
             return {"ok": True}
-        # Comando de casa via CASA_URL
         if "tv" in texto.lower() and CASA_URL:
             try:
                 requests.post(f"{CASA_URL}/tv/volume", json={"acao": "aumentar"}, timeout=5)

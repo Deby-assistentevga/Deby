@@ -8,20 +8,21 @@ from gtts import gTTS
 
 app = FastAPI()
 
+# --- Limpa tudo que vem do Render ---
 TOKEN_ZAP = (os.getenv("TOKEN_ZAP") or os.getenv("WHATSAPP_TOKEN") or "").strip()
 _bruto = os.getenv("PHONE_NUMBER_ID") or os.getenv("PHONE_ID") or ""
 PHONE_ID = "".join(c for c in _bruto if c.isdigit())
 VERIFY = (os.getenv("VERIFY") or os.getenv("VERIFY_TOKEN") or "deby123").strip()
-CHAVE_AI = (os.getenv("CHAVE_AI") or os.getenv("GEMINI_API_KEY") or os.getenv("GEMINI") or "").strip()
+CHAVE_AI = (os.getenv("CHAVE_AI") or os.getenv("GEMINI_API_KEY") or os.getenv("GEMINI") or os.getenv("GOOGLE_API_KEY") or "").strip()
 CASA_URL = (os.getenv("CASA_URL") or "").strip().rstrip("/")
 
 if CHAVE_AI:
     genai.configure(api_key=CHAVE_AI)
-    model = genai.GenerativeModel("gemini-2.0-flash-lite")
+    model = genai.GenerativeModel("gemini-3.5-flash-lite")
 else:
     model = None
 
-print(f"Deby iniciada - PHONE_ID: {PHONE_ID} - CASA: {CASA_URL}", flush=True)
+print(f"Deby iniciada - PHONE_ID: {PHONE_ID} - CASA: {CASA_URL} - Modelo: gemini-3.5-flash-lite", flush=True)
 
 def enviar_texto(para, texto):
     url = f"https://graph.facebook.com/v21.0/{PHONE_ID}/messages"
@@ -37,12 +38,10 @@ def enviar_texto(para, texto):
 
 def enviar_audio(para, texto):
     try:
-        # Gera áudio da resposta da Deby
         tts = gTTS(text=texto[:500], lang='pt')
         buf = io.BytesIO()
         tts.write_to_fp(buf)
         buf.seek(0)
-        # Sobe o áudio pro WhatsApp
         url_media = f"https://graph.facebook.com/v21.0/{PHONE_ID}/media"
         files = {"file": ("deby.mp3", buf, "audio/mpeg")}
         data = {"messaging_product": "whatsapp"}
@@ -65,7 +64,6 @@ def enviar_audio(para, texto):
         return enviar_texto(para, texto)
 
 def baixar_audio_whatsapp(media_id):
-    # Pega URL do áudio no Meta
     r = requests.get(f"https://graph.facebook.com/v21.0/{media_id}", headers={"Authorization": f"Bearer {TOKEN_ZAP}"}, timeout=20)
     url = r.json().get("url")
     if not url:
@@ -74,7 +72,6 @@ def baixar_audio_whatsapp(media_id):
     return r2.content
 
 def transcrever_audio(audio_bytes):
-    # Gemini entende áudio direto
     try:
         if not model:
             return ""
@@ -101,7 +98,7 @@ def perguntar_ai(pergunta):
 
 @app.get("/")
 def home():
-    return {"status": "Deby online", "phone_id": PHONE_ID}
+    return {"status": "Deby online", "phone_id": PHONE_ID, "modelo": "gemini-3.5-flash-lite"}
 
 @app.get("/webhook")
 def verificar(hub_mode: str = "", hub_verify_token: str = "", hub_challenge: str = ""):
@@ -148,7 +145,6 @@ async def receber(request: Request):
                 print(f"Erro casa {e}", flush=True)
 
         resposta = perguntar_ai(texto)
-        # Se você mandou áudio, ela responde com áudio também
         if veio_audio:
             enviar_audio(de, resposta)
         else:

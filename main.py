@@ -45,28 +45,29 @@ def gemini_responder(pergunta):
     if not GEMINI_KEY:
         return "Fala! Tô on 😎 O que você quer? Pode pedir Spotify, YouTube, rota, TV..."
     try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}"
+        # MODELO CERTO: 3.5 lite, igual você usa
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={GEMINI_KEY}"
         r = requests.post(url, json={"contents": [{"parts": [{"text": f"Voce e a Deby, assistente jovem, casual, brasileira. Responda curto: {pergunta}"}]}]}, timeout=20)
         j = r.json()
         print("GEMINI:", str(j)[:300])
         return j["candidates"][0]["content"]["parts"][0]["text"]
     except Exception as e:
         print("erro gemini:", e)
-        return "Fala! Tô on 😎 O que você quer? Pode pedir Spotify, YouTube, rota, TV..."
+        return "Fala! Tô on 😎 O que você quer? Pode pedir 【entity-Spotify¦canonical_name=Spotify】, YouTube, rota, TV..."
 
 def processar(texto, numero):
     t = texto.lower().strip()
     print(f"PROCESSAR: {t}")
 
     # COMANDOS PRIMEIRO - NUNCA VAI PRO GEMINI
-    if "【entity-spotify¦canonical_name=Spotify】" in t:
-        chamar_casa("/abrir", {"app": "com.【entity-spotify¦canonical_name=Spotify】.music"})
-        return "Abrindo o 【entity-Spotify¦canonical_name=Spotify】 pra você 🎵"
+    if " spotify" in t:
+        chamar_casa("/abrir", {"app": "com. spotify.music"})
+        return "Abrindo o Spotify pra você 🎵"
     if "youtube" in t:
         chamar_casa("/abrir", {"app": "com.google.android.youtube"})
         return "Abrindo o YouTube pra você ▶️"
-    if "【entity-netflix¦canonical_name=Netflix】" in t:
-        chamar_casa("/abrir", {"app": "com.【entity-netflix¦canonical_name=Netflix】.mediaclient"})
+    if " 【entity-netflix¦canonical_name=Netflix】" in t:
+        chamar_casa("/abrir", {"app": "com. 【entity-netflix¦canonical_name=Netflix】.mediaclient"})
         return "Abrindo a 【entity-Netflix¦canonical_name=Netflix】 🍿"
     if "disney" in t:
         chamar_casa("/abrir", {"app": "com.disney.disneyplus"})
@@ -94,7 +95,7 @@ def processar(texto, numero):
             litros = float(nums[0].replace(",", "."))
             km = float(nums[1].replace(",", "."))
             return f"Anotado! {litros} litros, {km} km = {km/litros:.1f} km/l ⛽"
-    # SÓ AGORA VAI PRO GEMINI
+    # SÓ AGORA VAI PRO GEMINI 3.5 LITE
     return gemini_responder(texto)
 
 @app.get("/webhook")

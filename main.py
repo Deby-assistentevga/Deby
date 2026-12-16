@@ -40,7 +40,7 @@ def link_maps(destino):
 
 def gemini_responder(pergunta):
     if not GEMINI_KEY:
-        return "Fala! To on. O que voce quer? Pode pedir 【entity-Spotify¦canonical_name=Spotify】, YouTube, rota, TV."
+        return "Fala! To on. O que voce quer?"
     try:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={GEMINI_KEY}"
         r = requests.post(url, json={"contents": [{"parts": [{"text": f"Voce e a Deby, assistente jovem, casual, brasileira. Responda curto: {pergunta}"}]}]}, timeout=20)
@@ -48,25 +48,36 @@ def gemini_responder(pergunta):
         return j["candidates"][0]["content"]["parts"][0]["text"]
     except Exception as e:
         print("erro gemini:", e)
-        return "Fala! To on. O que voce quer? Pode pedir 【entity-Spotify¦canonical_name=Spotify】, YouTube, rota, TV."
+        return "Fala! To on. O que voce quer?"
+
+def extrair_destino(texto):
+    t = texto.lower()
+    for sep in [" para ", " pra ", " ate ", " daqui a ", " daqui para ", " daqui pra "]:
+        if sep in t:
+            dest = t.split(sep)[-1].strip(" ,.!?").strip()
+            for w in ["deby", "mapa", "rota", "me passa", "pode", "por favor"]:
+                dest = dest.replace(w, "").strip()
+            if dest and dest != "varginha":
+                return dest.title()
+    return ""
 
 def processar(texto, numero):
     t = texto.lower().strip()
     if "spotify" in t:
         chamar_casa("/abrir", {"app": "com.spotify.music"})
-        return "Abrindo o Spotify pra voce. Toque aqui pra abrir na hora: https://open.spotify.com"
+        return "Abrindo o Spotify pra voce. Toque aqui que abre o app: https://open.spotify.com"
     if "youtube" in t:
         chamar_casa("/abrir", {"app": "com.google.android.youtube"})
-        return "Abrindo o YouTube pra voce. Toque aqui pra abrir na hora: https://youtube.com"
+        return "Abrindo o YouTube pra voce. Toque aqui que abre o app: https://www.youtube.com/"
     if "【entity-netflix¦canonical_name=Netflix】" in t:
         chamar_casa("/abrir", {"app": "com.【entity-netflix¦canonical_name=Netflix】.mediaclient"})
-        return "Abrindo a 【entity-Netflix¦canonical_name=Netflix】. Toque aqui: https://netflix.com"
-    if "disney" in t:
-        chamar_casa("/abrir", {"app": "com.disney.disneyplus"})
-        return "Abrindo o Disney+. Toque aqui: https://disneyplus.com"
+        return "Abrindo a 【entity-Netflix¦canonical_name=Netflix】. Toque aqui que abre o app: https://www.netflix.com/browse"
+    if "【entity-disney¦canonical_name=Disney】" in t:
+        chamar_casa("/abrir", {"app": "com.【entity-disney¦canonical_name=Disney】.disneyplus"})
+        return "Abrindo o 【entity-Disney¦canonical_name=Disney】+. Toque aqui que abre o app: https://www.disneyplus.com/"
     if "prime" in t:
         chamar_casa("/abrir", {"app": "com.amazon.avod"})
-        return "Abrindo o 【entity-Prime Video¦canonical_name=Prime Video】. Toque aqui: https://primevideo.com"
+        return "Abrindo o 【entity-Prime Video¦canonical_name=Prime Video】. Toque aqui que abre o app: https://www.primevideo.com/"
     if "liga" in t and "tv" in t:
         chamar_casa("/tv/ligar", {})
         return "Ligando a TV"
@@ -85,57 +96,10 @@ def processar(texto, numero):
             chamar_casa("/tv/canal", {"canal": int(nums[0])})
             return f"Indo pro canal {nums[0]}"
         return "Qual canal?"
-    if "rota" in t or "ir para" in t or "ir pra" in t:
-        destino = texto
-        for p in ["rota", "ir para", "ir pra", "deby", "daqui a", "daqui para"]:
-            destino = re.sub(p, "", destino, flags=re.I)
-        destino = destino.strip(" ,.!?").strip()
-        if not destino:
-            return "Pra onde? Me fala o destino."
-        return f"Rota de {ORIGEM} pra {destino}: {link_maps(destino)}"
-    if "abasteci" in t or "litros" in t:
-        nums = re.findall(r"\d+[.,]?\d*", t)
-        if len(nums) >= 2:
-            litros = float(nums[0].replace(",", "."))
-            km = float(nums[1].replace(",", "."))
-            return f"Anotado! {litros} litros, {km} km = {km/litros:.1f} km/l"
-    return gemini_responder(texto)
-
-@app.get("/webhook")
-async def verificar(request: Request):
-    q = dict(request.query_params)
-    if q.get("hub.verify_token") == VERIFY:
-        return PlainTextResponse(q.get("hub.challenge", ""))
-    return PlainTextResponse("erro", status_code=403)
-
-@app.post("/webhook")
-async def receber(request: Request):
-    try:
-        body = await request.json()
-    except:
-        return {"ok": True}
-    try:
-        entry = body.get("entry", [{}])[0]
-        change = entry.get("changes", [{}])[0]
-        value = change.get("value", {})
-        msgs = value.get("messages", [])
-        if not msgs:
-            return {"ok": True}
-        m = msgs[0]
-        mid = m.get("id", "")
-        if mid in _vistos:
-            return {"ok": True}
-        _vistos.add(mid)
-        numero = m.get("from", "")
-        texto = m.get("text", {}).get("body", "") if m.get("type") == "text" else ""
-        if not texto:
-            return {"ok": True}
-        resposta = processar(texto, numero)
-        enviar_whats(numero, resposta)
-    except Exception as e:
-        print("erro webhook:", e)
-    return {"ok": True}
-
-@app.get("/")
-async def home():
-    return {"status": "Deby on"}
+    if "mapa" in t or "rota" in t or "como chego" in t or "ir para" in t or "ir pra" in t or "para" in t:
+        dest = extrair_destino(texto)
+        if dest:
+            # Manda pro celular abrir o Maps e manda o link que abre o app Maps
+            chamar_casa("/mapa", {"destino": dest})
+            link = link_maps(dest)
+            return f"Rota de {ORIGEM}

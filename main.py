@@ -1,145 +1,109 @@
-import os, re, json, requests
-from fastapi import FastAPI, Request
-from fastapi.responses import PlainTextResponse
-
-app = FastAPI()
-TOKEN_ZAP = os.getenv("TOKEN_ZAP", "")
-PHONE_NUMBER_ID = os.getenv("PHONE_NUMBER_ID", "")
-VERIFY = os.getenv("VERIFY", "deby123")
-GEMINI_KEY = os.getenv("GEMINI_API_KEY", "") or os.getenv("CHAVE_AI", "")
-CASA_URL = os.getenv("CASA_URL", "")
-ORIGEM = "Varginha, MG"
-_vistos = set()
-
-def enviar_whats(to, texto):
-    if not TOKEN_ZAP or not PHONE_NUMBER_ID:
-        return
-    try:
-        requests.post(
-            "https://graph.facebook.com/v19.0/" + PHONE_NUMBER_ID + "/messages",
-            headers={"Authorization": "Bearer " + TOKEN_ZAP, "Content-Type": "application/json"},
-            json={"messaging_product": "whatsapp", "to": to, "type": "text", "text": {"body": texto}},
-            timeout=20)
-    except Exception as e:
-        print("erro enviar:", e)
-
-def chamar_casa(path, dados=None):
-    if not CASA_URL:
-        return "casa offline"
-    try:
-        url = CASA_URL.rstrip("/") + path
-        r = requests.post(url, json=dados or {}, timeout=15)
-        return r.text[:500]
-    except Exception as e:
-        print("erro casa:", e)
-        return "casa offline"
-
-def link_maps(destino):
-    from urllib.parse import quote
-    return "https://www.google.com/maps/dir/" + quote(ORIGEM) + "/" + quote(destino) + "/"
-
-def gemini_responder(pergunta):
-    if not GEMINI_KEY:
-        return "Fala! To on. O que voce quer?"
-    try:
-        url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + GEMINI_KEY
-        r = requests.post(url, json={"contents": [{"parts": [{"text": "Voce e a Deby, assistente jovem, casual, brasileira. Responda curto: " + pergunta}]}]}, timeout=20)
-        j = r.json()
-        return j["candidates"][0]["content"]["parts"][0]["text"]
-    except Exception as e:
-        print("erro gemini:", e)
-        return "Fala! To on. O que voce quer?"
-
-def extrair_destino(texto):
-    t = texto.lower()
-    for sep in [" para ", " pra ", " ate ", " daqui a ", " daqui para ", " daqui pra "]:
-        if sep in t:
-            dest = t.split(sep)[-1].strip(" ,.!?").strip()
-            for w in ["deby", "mapa", "rota", "me passa", "pode", "por favor"]:
-                dest = dest.replace(w, "").strip()
-            if dest and dest != "varginha":
-                return dest.title()
-    return ""
-
-def processar(texto, numero):
-    t = texto.lower().strip()
-    if "spotify" in t:
-        chamar_casa("/abrir", {"app": "com.spotify.music"})
-        return "Abrindo o Spotify pra voce. Toque aqui que abre o app: https://open.spotify.com"
-    if "youtube" in t:
-        chamar_casa("/abrir", {"app": "com.google.android.youtube"})
-        return "Abrindo o YouTube pra voce. Toque aqui que abre o app: https://www.youtube.com/"
-    if "netflix" in t:
-        chamar_casa("/abrir", {"app": "com.netflix.mediaclient"})
-        return "Abrindo a Netflix. Toque aqui que abre o app: https://www.netflix.com/browse"
-    if "【entity-disney¦canonical_name=Disney】" in t:
-        chamar_casa("/abrir", {"app": "com.【entity-disney¦canonical_name=Disney】.disneyplus"})
-        return "Abrindo o 【entity-Disney¦canonical_name=Disney】+. Toque aqui que abre o app: https://www.disneyplus.com/"
-    if "prime" in t:
-        chamar_casa("/abrir", {"app": "com.amazon.avod"})
-        return "Abrindo o Prime Video. Toque aqui que abre o app: https://www.primevideo.com/"
-    if "liga" in t and "tv" in t:
-        chamar_casa("/tv/ligar", {})
-        return "Ligando a TV"
-    if "desliga" in t and "tv" in t:
-        chamar_casa("/tv/desligar", {})
-        return "Desligando a TV"
-    if "aumenta" in t and ("tv" in t or "volume" in t):
-        chamar_casa("/tv/volume_mais", {})
-        return "Aumentei o volume"
-    if "abaixa" in t and ("tv" in t or "volume" in t):
-        chamar_casa("/tv/volume_menos", {})
-        return "Abaixei o volume"
-    if "canal" in t:
-        nums = re.findall(r"\d+", t)
-        if nums:
-            chamar_casa("/tv/canal", {"canal": int(nums[0])})
-            return "Indo pro canal " + nums[0]
-        return "Qual canal?"
-    if "mapa" in t or "rota" in t or "como chego" in t or "ir para" in t or "ir pra" in t or "para" in t:
-        dest = extrair_destino(texto)
-        if dest:
-            chamar_casa("/mapa", {"destino": dest})
-            link = link_maps(dest)
-            return "Rota de " + ORIGEM + " pra " + dest + ". Toque aqui que abre o app Maps ja configurado: " + link
-        if "mapa" in t or "rota" in t:
-            return "Pra onde? Me fala assim: Mapa de Varginha para Ubatuba"
-    if "abasteci" in t or "litros" in t:
-        nums = re.findall(r"\d+[.,]?\d*", t)
-        if len(nums) >= 2:
-            litros = float(nums[0].replace(",", "."))
-            km = float(nums[1].replace(",", "."))
-            media = km / litros
-            return "Anotado! " + str(litros) + " litros, " + str(km) + " km = " + str(round(media, 1)) + " km/l"
-    return gemini_responder(texto)
-
-@app.get("/webhook")
-async def verificar(request: Request):
-    q = dict(request.query_params)
-    if q.get("hub.verify_token") == VERIFY:
-        return PlainTextResponse(q.get("hub.challenge", ""))
-    return PlainTextResponse("erro", status_code=403)
-
-@app.post("/webhook")
-async def receber(request: Request):
-    try:
-        body = await request.json()
-    except:
-        return {"ok": True}
-    try:
-        entry = body.get("entry", [{}])[0]
-        change = entry.get("changes", [{}])[0]
-        value = change.get("value", {})
-        msgs = value.get("messages", [])
-        if not msgs:
-            return {"ok": True}
-        m = msgs[0]
-        mid = m.get("id", "")
-        if mid in _vistos:
-            return {"ok": True}
-        _vistos.add(mid)
-        numero = m.get("from", "")
-        texto = m.get("text", {}).get("body", "") if m.get("type") == "text" else ""
-        if not texto:
-            return {"ok": True}
-        resposta = processar(texto, numero)
+import os, json, re, urllib.request, urllib.parse
+from flask import Flask, request, jsonify
+app = Flask(__name__)
+TOKEN_ZAP = os.environ.get("TOKEN_ZAP","")
+PHONE_ID = os.environ.get("PHONE_NUMBER_ID","")
+GEMINI_KEY = os.environ.get("GEMINI_API_KEY","")
+CASA_URL = "https://thin-nails-metabolism-ranks.trycloudflare.com"
+vistos = set()
+def enviar_whats(numero, texto):
+ url = "https://graph.facebook.com/v21.0/" + PHONE_ID + "/messages"
+ dados = {"messaging_product":"whatsapp","to":numero,"type":"text","text":{"body":texto}}
+ req = urllib.request.Request(url, data=json.dumps(dados).encode(), headers={"Authorization":"Bearer "+TOKEN_ZAP,"Content-Type":"application/json"})
+ try: urllib.request.urlopen(req, timeout=15)
+ except Exception as e: print("erro whats", e)
+def enviar_casa(caminho, dados):
+ try:
+  req = urllib.request.Request(CASA_URL + caminho, data=json.dumps(dados).encode(), headers={"Content-Type":"application/json"})
+  r = urllib.request.urlopen(req, timeout=10)
+  print("mandou pra casa", caminho, dados)
+  return True
+ except Exception as e:
+  print("casa fora", e)
+  return False
+def gemini(texto):
+ try:
+  url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + GEMINI_KEY
+  dados = {"contents":[{"parts":[{"text":texto}]}]}
+  req = urllib.request.Request(url, data=json.dumps(dados).encode(), headers={"Content-Type":"application/json"})
+  r = urllib.request.urlopen(req, timeout=20)
+  j = json.loads(r.read().decode())
+  return j["candidates"][0]["content"]["parts"][0]["text"]
+ except Exception as e:
+  print("gemini erro", e)
+  return "Entendi, voce disse: " + texto
+@app.route("/", methods=["GET"])
+def home(): return "Deby on"
+@app.route("/webhook", methods=["GET"])
+def verify():
+ if request.args.get("hub.verify_token")=="deby123": return request.args.get("hub.challenge")
+ return "erro", 403
+@app.route("/webhook", methods=["POST"])
+def webhook():
+ try:
+  body = request.get_json(force=True)
+  msg = body["entry"][0]["changes"][0]["value"]["messages"][0]
+  mid = msg.get("id","")
+  if mid in vistos: return jsonify({"ok":True})
+  vistos.add(mid)
+  numero = msg.get("from","")
+  texto = msg.get("text",{}).get("body","") or ""
+  t = texto.lower()
+  print("MSG", texto)
+  if "alarme" in t:
+   m = re.search(r"(\d{1,2})[:h](\d{2})", t)
+   if m:
+    enviar_casa("/alarme", {"hora":int(m.group(1)),"minuto":int(m.group(2))})
+    enviar_whats(numero, "Alarme confirmado para " + m.group(1) + ":" + m.group(2))
+    return jsonify({"ok":True})
+   m2 = re.search(r"(\d+)\s*min", t)
+   if m2:
+    enviar_casa("/alarme", {"segundos":int(m2.group(1))*60})
+    enviar_whats(numero, "Alarme confirmado em " + m2.group(1) + " minuto")
+    return jsonify({"ok":True})
+   enviar_whats(numero, "Me fala a hora, exemplo: Deby, alarme para 7:18")
+   return jsonify({"ok":True})
+  if "liga para" in t or "ligar para" in t:
+   digitos = re.sub(r"[^0-9]", "", texto)
+   if len(digitos) >= 10:
+    enviar_casa("/ligar", {"numero":digitos})
+    enviar_whats(numero, "Ligando para " + digitos)
+   else:
+    enviar_whats(numero, "Me passa o numero com DDD, exemplo: Deby, liga para 35 99999-9999")
+   return jsonify({"ok":True})
+  if "mapa" in t or "rota" in t or "como chegar" in t or "como ir" in t or "ir para" in t:
+   destino = t
+   for p in ["deby,","deby","mapa de","mapa para","mapa","rota de","rota para","rota","como chegar em","como chegar","como ir para","como ir","ir para"]:
+    destino = destino.replace(p,"")
+   destino = destino.replace("varginha para","").replace("de varginha","").strip()
+   if "para" in destino: destino = destino.split("para")[-1].strip()
+   if not destino: destino = "Ubatuba"
+   ok = enviar_casa("/mapa", {"destino": destino})
+   link = "https://www.google.com/maps/dir/Varginha,MG/" + urllib.parse.quote(destino) + "/"
+   enviar_whats(numero, "Abrindo Maps, rota de Varginha para " + destino + " " + link)
+   return jsonify({"ok":True})
+  if "spotify" in t:
+   enviar_casa("/abrir", {"app":"com.spotify.music"}); enviar_whats(numero, "Abrindo Spotify https://open.spotify.com"); return jsonify({"ok":True})
+  if "youtube" in t:
+   enviar_casa("/abrir", {"app":"com.google.android.youtube"}); enviar_whats(numero, "Abrindo YouTube https://www.youtube.com/"); return jsonify({"ok":True})
+  if "netflix" in t:
+   enviar_casa("/abrir", {"app":"com.netflix.mediaclient"}); enviar_whats(numero, "Abrindo Netflix https://www.netflix.com/browse"); return jsonify({"ok":True})
+  if "【entity-disney¦canonical_name=Disney】" in t:
+   enviar_casa("/abrir", {"app":"com.【entity-disney¦canonical_name=Disney】.disneyplus"}); enviar_whats(numero, "Abrindo 【entity-Disney¦canonical_name=Disney】+ https://www.disneyplus.com/"); return jsonify({"ok":True})
+  if "prime" in t or "【entity-amazon¦canonical_name=Amazon】" in t:
+   enviar_casa("/abrir", {"app":"com.【entity-amazon¦canonical_name=Amazon】.avod.thirdpartyclient"}); enviar_whats(numero, "Abrindo 【entity-Prime Video¦canonical_name=Prime Video】 https://www.primevideo.com/"); return jsonify({"ok":True})
+  if "ligar" in t and "tv" in t:
+   enviar_casa("/tv/ligar", {}); enviar_whats(numero, "Ligando TV"); return jsonify({"ok":True})
+  if "desligar" in t and "tv" in t:
+   enviar_casa("/tv/desligar", {}); enviar_whats(numero, "Desligando TV"); return jsonify({"ok":True})
+  if ("aumenta" in t or "aumentar" in t) and "tv" in t:
+   enviar_casa("/tv/volume_mais", {}); enviar_whats(numero, "Aumentei o volume da TV"); return jsonify({"ok":True})
+  if ("abaixa" in t or "abaixar" in t) and "tv" in t:
+   enviar_casa("/tv/volume_menos", {}); enviar_whats(numero, "Abaixei o volume da TV"); return jsonify({"ok":True})
+  enviar_whats(numero, gemini(texto))
+  return jsonify({"ok":True})
+ except Exception as e:
+  print("webhook erro", e)
+  return jsonify({"ok":True})
+if __name__ == "__main__":
+ app.run(host="0.0.0.0", port=int(os.environ.get("PORT",10000)))

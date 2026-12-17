@@ -11,14 +11,13 @@ CASA_URL = os.getenv("CASA_URL", "")
 ORIGEM = "Varginha, MG"
 _vistos = set()
 _modo = {}
-_historico = {}
 APPS = [
-    ("spotify", "com.spotify.music", "Spotify", "https://open.spotify.com"),
+    ("【entity-spotify¦canonical_name=Spotify】", "com.【entity-spotify¦canonical_name=Spotify】.music", "【entity-Spotify¦canonical_name=Spotify】", "https://open.spotify.com"),
     ("youtube", "com.google.android.youtube", "YouTube", "https://www.youtube.com/"),
-    ("netflix", "com.netflix.mediaclient", "【entity-Netflix¦canonical_name=Netflix】", "https://www.netflix.com/browse"),
-    ("【entity-disney¦canonical_name=Disney】", "com.【entity-disney¦canonical_name=Disney】.disneyplus", "【entity-Disney¦canonical_name=Disney】+", "https://www.disneyplus.com/"),
+    ("【entity-netflix¦canonical_name=Netflix】", "com.【entity-netflix¦canonical_name=Netflix】.mediaclient", "【entity-Netflix¦canonical_name=Netflix】", "https://www.netflix.com/browse"),
+    ("disney", "com.disney.disneyplus", "Disney+", "https://www.disneyplus.com/"),
     ("prime", "com.amazon.avod.thirdpartyclient", "【entity-Prime Video¦canonical_name=Prime Video】", "https://www.primevideo.com/"),
-    ("whatsapp", "com.whatsapp", "WhatsApp", "https://wa.me/"),
+    ("【entity-whatsapp¦canonical_name=WhatsApp】", "com.【entity-whatsapp¦canonical_name=WhatsApp】", "【entity-WhatsApp¦canonical_name=WhatsApp】", "https://wa.me/"),
     ("【entity-instagram¦canonical_name=Instagram】", "com.【entity-instagram¦canonical_name=Instagram】.android", "【entity-Instagram¦canonical_name=Instagram】", "https://www.instagram.com/"),
 ]
 def enviar_whats(to, texto):
@@ -27,30 +26,27 @@ def enviar_whats(to, texto):
     try:
         requests.post("https://graph.facebook.com/v19.0/" + PHONE_NUMBER_ID + "/messages",
             headers={"Authorization": "Bearer " + TOKEN_ZAP, "Content-Type": "application/json"},
-            json={"messaging_product": "whatsapp", "to": to, "type": "text", "text": {"body": texto}}, timeout=20)
+            json={"messaging_product": "【entity-whatsapp¦canonical_name=WhatsApp】", "to": to, "type": "text", "text": {"body": texto}}, timeout=20)
     except Exception as e:
         print("erro enviar:", e)
 def enviar_audio_whats(to, texto):
     try:
         url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=" + GEMINI_KEY
         payload = {"contents": [{"parts": [{"text": "Fale em portugues brasileiro, voz jovem e casual: " + texto}]}],
-                   "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Kore"}}}}}
+                   "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "【entity-Kore¦canonical_name=Kore】"}}}}}
         r = requests.post(url, json=payload, timeout=30)
-        data = r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]
-        audio = base64.b64decode(data)
+        audio = base64.b64decode(r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
         up = requests.post("https://graph.facebook.com/v19.0/" + PHONE_NUMBER_ID + "/media",
             headers={"Authorization": "Bearer " + TOKEN_ZAP},
-            data={"messaging_product": "whatsapp", "type": "audio/ogg"},
+            data={"messaging_product": "【entity-whatsapp¦canonical_name=WhatsApp】", "type": "audio/ogg"},
             files={"file": ("deby.ogg", audio, "audio/ogg")}, timeout=30)
         media_id = up.json()["id"]
         requests.post("https://graph.facebook.com/v19.0/" + PHONE_NUMBER_ID + "/messages",
             headers={"Authorization": "Bearer " + TOKEN_ZAP, "Content-Type": "application/json"},
-            json={"messaging_product": "whatsapp", "to": to, "type": "audio", "audio": {"id": media_id}}, timeout=20)
-        return True
+            json={"messaging_product": "【entity-whatsapp¦canonical_name=WhatsApp】", "to": to, "type": "audio", "audio": {"id": media_id}}, timeout=20)
     except Exception as e:
         print("erro audio, vai texto:", e)
         enviar_whats(to, texto)
-        return False
 def responder(to, texto):
     if _modo.get(to) == "voz":
         enviar_audio_whats(to, texto)
@@ -61,26 +57,44 @@ def chamar_casa(path, dados=None):
         return ""
     try:
         r = requests.post(CASA_URL.rstrip("/") + path, json=dados or {}, timeout=15)
-        return r.text[:1000]
+        print("casa respondeu", path, r.status_code)
+        return r.text[:2000]
     except Exception as e:
         print("erro casa:", e)
         return ""
-def link_maps(destino, origem=ORIGEM, modo="driving"):
-    return "https://www.google.com/maps/dir/?api=1&origin=" + quote(origem) + "&destination=" + quote(destino) + "&travelmode=" + modo
+def ler_memoria():
+    try:
+        r = requests.get(CASA_URL.rstrip("/") + "/memoria", timeout=10)
+        return r.json()
+    except Exception:
+        return {"conversas": [], "fatos": []}
+def salvar_memoria(texto):
+    chamar_casa("/memoria", {"texto": texto})
+def link_maps(destino, origem=ORIGEM, modo="driving", paradas=None):
+    link = "https://www.google.com/maps/dir/?api=1&origin=" + quote(origem) + "&destination=" + quote(destino) + "&travelmode=" + modo
+    if paradas:
+        link += "&waypoints=" + quote("|".join(paradas))
+    return link
 def gemini_responder(pergunta, numero=""):
     if not GEMINI_KEY:
         return "Fala! To on. O que voce quer?"
-    contexto = "\n".join(_historico.get(numero, [])[-6:])
-    prompt = "Voce e a Deby, assistente jovem, casual, brasileira, do Alexandre em Varginha MG. Responda curto e util, lembrando do contexto. Se for noticia, preco, clima, horario ou fato atual, use a busca. Contexto:\n" + contexto + "\nAlexandre: " + pergunta
-    try:
-        url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + GEMINI_KEY
-        r = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}], "tools": [{"google_search": {}}]}, timeout=30)
-        texto = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-    except Exception as e:
-        print("erro gemini:", e)
-        texto = "Fala! To on. O que voce quer?"
-    _historico.setdefault(numero, []).extend(["Alexandre: " + pergunta, "Deby: " + texto])
-    return texto
+    mem = ler_memoria()
+    contexto = "\n".join(mem.get("fatos", []) + mem.get("conversas", [])[-20:])
+    prompt = "Voce e a Deby, assistente jovem, casual, brasileira, do Alexandre em Varginha MG. Aprenda com o contexto, lembre gostos, rotina e pedidos anteriores. Responda curto e util. Contexto salvo:\n" + contexto + "\nAlexandre: " + pergunta
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + GEMINI_KEY
+    for payload in [
+        {"contents": [{"parts": [{"text": prompt}]}], "tools": [{"google_search": {}}]},
+        {"contents": [{"parts": [{"text": prompt}]}]},
+    ]:
+        try:
+            r = requests.post(url, json=payload, timeout=30)
+            texto = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+            salvar_memoria("Alexandre: " + pergunta)
+            salvar_memoria("Deby: " + texto)
+            return texto
+        except Exception as e:
+            print("erro gemini, tentando outro jeito:", e)
+    return "Fala! To on. O que voce quer?"
 def transcrever_audio(media_id):
     try:
         meta = requests.get("https://graph.facebook.com/v19.0/" + media_id, headers={"Authorization": "Bearer " + TOKEN_ZAP}, timeout=20).json()
@@ -93,19 +107,15 @@ def transcrever_audio(media_id):
     except Exception as e:
         print("erro transcricao:", e)
         return ""
-def extrair_destino(texto):
-    t = texto.lower()
-    m = re.search(r"(?:de|saindo de)\s+(.+?)\s+(?:para|pra|ate)\s+(.+)", t)
-    if m and ("mapa" in t or "rota" in t):
-        return m.group(2).strip(" ,.!?").title(), m.group(1).strip(" ,.!?").title()
-    for sep in [" para ", " pra ", " ate "]:
-        if sep in t:
-            dest = t.split(sep)[-1].strip(" ,.!?")
-            for w in ["deby", "mapa", "rota", "por favor"]:
-                dest = dest.replace(w, "").strip()
-            if dest and dest != "varginha":
-                return dest.title(), ORIGEM
-    return "", ORIGEM
+def extrair_musica(t):
+    app_musica = "youtube" if "youtube" in t else "spotify"
+    busca = t
+    for p in ["deby,", "deby", "alarme", "tocando", "toca", "tocar", "play", "ouvir", "musica", "no spotify", "no youtube", "spotify", "youtube", "com"]:
+        busca = busca.replace(p, " ")
+    busca = re.sub(r"\d{1,2}[:h]\d{2}", " ", busca)
+    busca = re.sub(r"\d+\s*min\w*", " ", busca)
+    busca = re.sub(r"\s+", " ", busca).strip(" ,.!?")
+    return app_musica, busca
 def processar(texto, numero):
     t = texto.lower().strip()
     if "responder por voz" in t or "modo voz" in t:
@@ -115,15 +125,26 @@ def processar(texto, numero):
         _modo[numero] = "texto"
         return "Beleza, agora respondo por texto."
     if "alarme" in t or "me acorda" in t:
+        app_musica, musica = extrair_musica(t)
+        if musica in ["", "para", "em"]:
+            musica = ""
         m = re.search(r"(\d{1,2})[:h](\d{2})", t)
         if m:
-            chamar_casa("/alarme", {"hora": int(m.group(1)), "minuto": int(m.group(2))})
-            return "Alarme confirmado para " + m.group(1) + ":" + m.group(2)
+            chamar_casa("/alarme", {"hora": int(m.group(1)), "minuto": int(m.group(2)), "musica": musica, "app": app_musica})
+            return "Alarme confirmado para " + m.group(1) + ":" + m.group(2) + ((" tocando " + musica + " no " + app_musica) if musica else "")
         m2 = re.search(r"(\d+)\s*min", t)
         if m2:
-            chamar_casa("/alarme", {"segundos": int(m2.group(1)) * 60})
-            return "Alarme confirmado em " + m2.group(1) + " minuto."
-        return "Me fala a hora: Deby, alarme para 7:18"
+            chamar_casa("/alarme", {"segundos": int(m2.group(1)) * 60, "musica": musica, "app": app_musica})
+            return "Alarme confirmado em " + m2.group(1) + " minuto" + ((" tocando " + musica + " no " + app_musica) if musica else "")
+        return "Me fala a hora: Deby, alarme para 7:18 com musica 【entity-Queen¦canonical_name=Queen】 no 【entity-Spotify¦canonical_name=Spotify】"
+    if ("toca" in t or "tocar" in t or "play" in t or "ouvir" in t) and "tv" not in t:
+        app_musica, busca = extrair_musica(t)
+        if busca:
+            chamar_casa("/musica", {"app": app_musica, "busca": busca})
+            salvar_memoria("Alexandre pediu musica: " + busca + " no " + app_musica)
+            if app_musica == "youtube":
+                return "Procurando " + busca + " no YouTube: https://www.youtube.com/results?search_query=" + quote(busca)
+            return "Procurando " + busca + " no Spotify: https://open.spotify.com/search/" + quote(busca)
     if ("liga para" in t or "ligar para" in t or "liga pra" in t) and "tv" not in t:
         digitos = re.sub(r"[^0-9]", "", texto)
         if len(digitos) >= 10:
@@ -134,8 +155,32 @@ def processar(texto, numero):
             chamar_casa("/ligar", {"nome": nome})
             return "Procurando " + nome.title() + " nos seus contatos e ligando."
         return "Pra quem? Exemplo: Deby, liga para Mae"
+    if "mapa" in t or "rota" in t or "como chego" in t or "como chegar" in t or "ir para" in t or "ir pra" in t:
+        paradas = []
+        mp = re.search(r"passando por\s+(.+?)(?:\s+para\s+|\s+pra\s+|$)", t)
+        destino = ""
+        origem = ORIGEM
+        m = re.search(r"(?:de|saindo de)\s+(.+?)\s+(?:para|pra|ate)\s+(.+)", t)
+        if m and ("mapa" in t or "rota" in t):
+            origem = m.group(1).strip(" ,.!?").title()
+            destino = m.group(2).strip(" ,.!?").title()
+        else:
+            for sep in [" para ", " pra ", " ate "]:
+                if sep in t:
+                    destino = t.split(sep)[-1].strip(" ,.!?").title()
+                    break
+        if mp:
+            paradas = [mp.group(1).strip(" ,.!?").title()]
+            destino = destino.replace("Passando Por " + paradas[0], "").strip()
+        destino = destino.replace("Passando Por", "").strip()
+        modo = "walking" if "a pe" in t else "transit" if "onibus" in t else "driving"
+        if destino:
+            chamar_casa("/mapa", {"destino": destino, "origem": origem, "modo": modo, "paradas": paradas})
+            salvar_memoria("Alexandre pediu rota de " + origem + " para " + destino)
+            return "Rota planejada de " + origem + " pra " + destino + ((" passando por " + paradas[0]) if paradas else "") + ". Toque aqui que abre o Maps ja configurado: " + link_maps(destino, origem, modo, paradas)
+        return "Pra onde? Exemplo: Deby, rota de Varginha para Ubatuba passando por Tres Coracoes"
     for chave, pacote, nome, link in APPS:
-        if chave in t and "mapa" not in t and "rota" not in t:
+        if chave in t:
             chamar_casa("/abrir", {"app": pacote})
             return "Abrindo o " + nome + " pra voce. Toque aqui que abre o app: " + link
     if "desliga" in t and "tv" in t:
@@ -152,17 +197,11 @@ def processar(texto, numero):
             chamar_casa("/tv/canal", {"canal": int(nums[0])})
             return "Indo pro canal " + nums[0]
         return "Qual canal?"
-    if "mapa" in t or "rota" in t or "como chego" in t or "como chegar" in t or "ir para" in t or "ir pra" in t:
-        dest, origem = extrair_destino(texto)
-        modo = "walking" if "a pe" in t else "transit" if "onibus" in t else "driving"
-        if dest:
-            chamar_casa("/mapa", {"destino": dest, "origem": origem, "modo": modo})
-            return "Rota de " + origem + " pra " + dest + ". Toque aqui que abre o app Maps ja configurado: " + link_maps(dest, origem, modo)
-        return "Pra onde? Me fala assim: Mapa de Varginha para Ubatuba"
     if "abasteci" in t or "litros" in t:
         nums = re.findall(r"\d+[.,]?\d*", t)
         if len(nums) >= 2:
             litros = float(nums[0].replace(",", ".")); km = float(nums[1].replace(",", "."))
+            salvar_memoria("Abastecimento: " + str(litros) + " litros, " + str(km) + " km")
             return "Anotado! " + str(litros) + " litros, " + str(km) + " km = " + str(round(km / litros, 1)) + " km/l"
     return gemini_responder(texto, numero)
 @app.get("/")

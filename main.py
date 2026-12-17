@@ -1,4 +1,4 @@
-import os, re, json, base64, requests
+import os, re, json, base64, requests, random
 from urllib.parse import quote
 from fastapi import FastAPI, Request
 from fastapi.responses import PlainTextResponse
@@ -117,6 +117,15 @@ def extrair_musica(t):
     return app_musica, busca
 def processar(texto, numero):
     t = texto.lower().strip()
+
+    if t in ["deby", "oi deby", "ola deby", "ei deby"] or "deby aparece" in t or "vem ca deby" in t or "cadê voce deby" in t or "cade voce deby" in t:
+        frase = random.choice(["Oi Alexandre! Cheguei nadando!", "Oiii! A Deby tartaruga chegou!", "Oi oi! Sentiu saudade de mim?", "Cheguei! Pode pedir, Alexandre!", "Oi! Tava nadando por ai e vim te ver!"])
+        chamar_casa("/tartaruga", {"frase": frase})
+        return frase + " 🐢"
+    if "tchau deby" in t or "ate mais deby" in t or "boa noite deby" in t:
+        frase = random.choice(["Tchau Alexandre! Vou nadar um pouquinho!", "Até mais! Me chama que eu volto nadando!", "Tchau tchau! Não esquece de mim, viu?", "Boa noite! Vou descansar no fundo do mar!"])
+        chamar_casa("/tartaruga", {"frase": frase})
+        return frase + " 🐢"
     if "responder por voz" in t or "modo voz" in t:
         _modo[numero] = "voz"
         return "Beleza, agora respondo por voz. Pra voltar: Deby, responder por texto"

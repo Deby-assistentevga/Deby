@@ -12,13 +12,13 @@ ORIGEM = "Varginha, MG"
 _vistos = set()
 _modo = {}
 APPS = [
-    ("【entity-spotify¦canonical_name=Spotify】", "com.【entity-spotify¦canonical_name=Spotify】.music", "【entity-Spotify¦canonical_name=Spotify】", "https://open.spotify.com"),
+    ("spotify", "com.spotify.music", "Spotify", "https://open.spotify.com"),
     ("youtube", "com.google.android.youtube", "YouTube", "https://www.youtube.com/"),
-    ("【entity-netflix¦canonical_name=Netflix】", "com.【entity-netflix¦canonical_name=Netflix】.mediaclient", "【entity-Netflix¦canonical_name=Netflix】", "https://www.netflix.com/browse"),
+    ("netflix", "com.netflix.mediaclient", "Netflix", "https://www.netflix.com/browse"),
     ("disney", "com.disney.disneyplus", "Disney+", "https://www.disneyplus.com/"),
-    ("prime", "com.amazon.avod.thirdpartyclient", "【entity-Prime Video¦canonical_name=Prime Video】", "https://www.primevideo.com/"),
-    ("【entity-whatsapp¦canonical_name=WhatsApp】", "com.【entity-whatsapp¦canonical_name=WhatsApp】", "【entity-WhatsApp¦canonical_name=WhatsApp】", "https://wa.me/"),
-    ("【entity-instagram¦canonical_name=Instagram】", "com.【entity-instagram¦canonical_name=Instagram】.android", "【entity-Instagram¦canonical_name=Instagram】", "https://www.instagram.com/"),
+    ("prime", "com.amazon.avod.thirdpartyclient", "Prime Video", "https://www.primevideo.com/"),
+    ("whatsapp", "com.whatsapp", "WhatsApp", "https://wa.me/"),
+    ("instagram", "com.instagram.android", "Instagram", "https://www.instagram.com/"),
 ]
 def enviar_whats(to, texto):
     if not TOKEN_ZAP or not PHONE_NUMBER_ID:
@@ -26,24 +26,24 @@ def enviar_whats(to, texto):
     try:
         requests.post("https://graph.facebook.com/v19.0/" + PHONE_NUMBER_ID + "/messages",
             headers={"Authorization": "Bearer " + TOKEN_ZAP, "Content-Type": "application/json"},
-            json={"messaging_product": "【entity-whatsapp¦canonical_name=WhatsApp】", "to": to, "type": "text", "text": {"body": texto}}, timeout=20)
+            json={"messaging_product": "whatsapp", "to": to, "type": "text", "text": {"body": texto}}, timeout=20)
     except Exception as e:
         print("erro enviar:", e)
 def enviar_audio_whats(to, texto):
     try:
         url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=" + GEMINI_KEY
         payload = {"contents": [{"parts": [{"text": "Fale em portugues brasileiro, voz jovem e casual: " + texto}]}],
-                   "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "【entity-Kore¦canonical_name=Kore】"}}}}}
+                   "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Kore"}}}}}
         r = requests.post(url, json=payload, timeout=30)
         audio = base64.b64decode(r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
         up = requests.post("https://graph.facebook.com/v19.0/" + PHONE_NUMBER_ID + "/media",
             headers={"Authorization": "Bearer " + TOKEN_ZAP},
-            data={"messaging_product": "【entity-whatsapp¦canonical_name=WhatsApp】", "type": "audio/ogg"},
+            data={"messaging_product": "whatsapp", "type": "audio/ogg"},
             files={"file": ("deby.ogg", audio, "audio/ogg")}, timeout=30)
         media_id = up.json()["id"]
         requests.post("https://graph.facebook.com/v19.0/" + PHONE_NUMBER_ID + "/messages",
             headers={"Authorization": "Bearer " + TOKEN_ZAP, "Content-Type": "application/json"},
-            json={"messaging_product": "【entity-whatsapp¦canonical_name=WhatsApp】", "to": to, "type": "audio", "audio": {"id": media_id}}, timeout=20)
+            json={"messaging_product": "whatsapp", "to": to, "type": "audio", "audio": {"id": media_id}}, timeout=20)
     except Exception as e:
         print("erro audio, vai texto:", e)
         enviar_whats(to, texto)
@@ -64,8 +64,7 @@ def chamar_casa(path, dados=None):
         return ""
 def ler_memoria():
     try:
-        r = requests.get(CASA_URL.rstrip("/") + "/memoria", timeout=10)
-        return r.json()
+        return requests.get(CASA_URL.rstrip("/") + "/memoria", timeout=10).json()
     except Exception:
         return {"conversas": [], "fatos": []}
 def salvar_memoria(texto):
@@ -136,7 +135,7 @@ def processar(texto, numero):
         if m2:
             chamar_casa("/alarme", {"segundos": int(m2.group(1)) * 60, "musica": musica, "app": app_musica})
             return "Alarme confirmado em " + m2.group(1) + " minuto" + ((" tocando " + musica + " no " + app_musica) if musica else "")
-        return "Me fala a hora: Deby, alarme para 7:18 com musica 【entity-Queen¦canonical_name=Queen】 no 【entity-Spotify¦canonical_name=Spotify】"
+        return "Me fala a hora: Deby, alarme para 7:18 com musica Queen no Spotify"
     if ("toca" in t or "tocar" in t or "play" in t or "ouvir" in t) and "tv" not in t:
         app_musica, busca = extrair_musica(t)
         if busca:
@@ -157,22 +156,23 @@ def processar(texto, numero):
         return "Pra quem? Exemplo: Deby, liga para Mae"
     if "mapa" in t or "rota" in t or "como chego" in t or "como chegar" in t or "ir para" in t or "ir pra" in t:
         paradas = []
-        mp = re.search(r"passando por\s+(.+?)(?:\s+para\s+|\s+pra\s+|$)", t)
+        mp = re.search(r"passando por\s+(.+)$", t)
+        if mp:
+            paradas = [mp.group(1).strip(" ,.!?").title()]
+            t_sem_parada = t[:mp.start()].strip()
+        else:
+            t_sem_parada = t
         destino = ""
         origem = ORIGEM
-        m = re.search(r"(?:de|saindo de)\s+(.+?)\s+(?:para|pra|ate)\s+(.+)", t)
+        m = re.search(r"(?:de|saindo de)\s+(.+?)\s+(?:para|pra|ate)\s+(.+)", t_sem_parada)
         if m and ("mapa" in t or "rota" in t):
             origem = m.group(1).strip(" ,.!?").title()
             destino = m.group(2).strip(" ,.!?").title()
         else:
             for sep in [" para ", " pra ", " ate "]:
-                if sep in t:
-                    destino = t.split(sep)[-1].strip(" ,.!?").title()
+                if sep in t_sem_parada:
+                    destino = t_sem_parada.split(sep)[-1].strip(" ,.!?").title()
                     break
-        if mp:
-            paradas = [mp.group(1).strip(" ,.!?").title()]
-            destino = destino.replace("Passando Por " + paradas[0], "").strip()
-        destino = destino.replace("Passando Por", "").strip()
         modo = "walking" if "a pe" in t else "transit" if "onibus" in t else "driving"
         if destino:
             chamar_casa("/mapa", {"destino": destino, "origem": origem, "modo": modo, "paradas": paradas})

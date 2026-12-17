@@ -1,6 +1,7 @@
 import os, json, re, urllib.request, urllib.parse
-from flask import Flask, request, jsonify
-app = Flask(__name__)
+from fastapi import FastAPI, Request
+from fastapi.responses import PlainTextResponse, JSONResponse
+app = FastAPI()
 TOKEN_ZAP = os.environ.get("TOKEN_ZAP","")
 PHONE_ID = os.environ.get("PHONE_NUMBER_ID","")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY","")
@@ -15,7 +16,7 @@ def enviar_whats(numero, texto):
 def enviar_casa(caminho, dados):
  try:
   req = urllib.request.Request(CASA_URL + caminho, data=json.dumps(dados).encode(), headers={"Content-Type":"application/json"})
-  r = urllib.request.urlopen(req, timeout=10)
+  urllib.request.urlopen(req, timeout=10)
   print("mandou pra casa", caminho, dados)
   return True
  except Exception as e:
@@ -32,19 +33,22 @@ def gemini(texto):
  except Exception as e:
   print("gemini erro", e)
   return "Entendi, voce disse: " + texto
-@app.route("/", methods=["GET"])
-def home(): return "Deby on"
-@app.route("/webhook", methods=["GET"])
-def verify():
- if request.args.get("hub.verify_token")=="deby123": return request.args.get("hub.challenge")
- return "erro", 403
-@app.route("/webhook", methods=["POST"])
-def webhook():
+@app.get("/")
+def home():
+ return {"status":"Deby on"}
+@app.get("/webhook")
+async def verify(request: Request):
+ if request.query_params.get("hub.verify_token")=="deby123":
+  return PlainTextResponse(request.query_params.get("hub.challenge",""))
+ return PlainTextResponse("erro", status_code=403)
+@app.post("/webhook")
+async def webhook(request: Request):
  try:
-  body = request.get_json(force=True)
+  body = await request.json()
   msg = body["entry"][0]["changes"][0]["value"]["messages"][0]
   mid = msg.get("id","")
-  if mid in vistos: return jsonify({"ok":True})
+  if mid in vistos:
+   return JSONResponse({"ok":True})
   vistos.add(mid)
   numero = msg.get("from","")
   texto = msg.get("text",{}).get("body","") or ""
@@ -55,14 +59,14 @@ def webhook():
    if m:
     enviar_casa("/alarme", {"hora":int(m.group(1)),"minuto":int(m.group(2))})
     enviar_whats(numero, "Alarme confirmado para " + m.group(1) + ":" + m.group(2))
-    return jsonify({"ok":True})
+    return JSONResponse({"ok":True})
    m2 = re.search(r"(\d+)\s*min", t)
    if m2:
     enviar_casa("/alarme", {"segundos":int(m2.group(1))*60})
     enviar_whats(numero, "Alarme confirmado em " + m2.group(1) + " minuto")
-    return jsonify({"ok":True})
+    return JSONResponse({"ok":True})
    enviar_whats(numero, "Me fala a hora, exemplo: Deby, alarme para 7:18")
-   return jsonify({"ok":True})
+   return JSONResponse({"ok":True})
   if "liga para" in t or "ligar para" in t:
    digitos = re.sub(r"[^0-9]", "", texto)
    if len(digitos) >= 10:
@@ -70,40 +74,58 @@ def webhook():
     enviar_whats(numero, "Ligando para " + digitos)
    else:
     enviar_whats(numero, "Me passa o numero com DDD, exemplo: Deby, liga para 35 99999-9999")
-   return jsonify({"ok":True})
+   return JSONResponse({"ok":True})
   if "mapa" in t or "rota" in t or "como chegar" in t or "como ir" in t or "ir para" in t:
    destino = t
    for p in ["deby,","deby","mapa de","mapa para","mapa","rota de","rota para","rota","como chegar em","como chegar","como ir para","como ir","ir para"]:
     destino = destino.replace(p,"")
    destino = destino.replace("varginha para","").replace("de varginha","").strip()
-   if "para" in destino: destino = destino.split("para")[-1].strip()
-   if not destino: destino = "Ubatuba"
-   ok = enviar_casa("/mapa", {"destino": destino})
+   if "para" in destino:
+    destino = destino.split("para")[-1].strip()
+   if not destino:
+    destino = "Ubatuba"
+   enviar_casa("/mapa", {"destino": destino})
    link = "https://www.google.com/maps/dir/Varginha,MG/" + urllib.parse.quote(destino) + "/"
    enviar_whats(numero, "Abrindo Maps, rota de Varginha para " + destino + " " + link)
-   return jsonify({"ok":True})
-  if "spotify" in t:
-   enviar_casa("/abrir", {"app":"com.spotify.music"}); enviar_whats(numero, "Abrindo Spotify https://open.spotify.com"); return jsonify({"ok":True})
+   return JSONResponse({"ok":True})
+  if "【entity-spotify¦canonical_name=Spotify】" in t:
+   enviar_casa("/abrir", {"app":"com.【entity-spotify¦canonical_name=Spotify】.music"})
+   enviar_whats(numero, "Abrindo 【entity-Spotify¦canonical_name=Spotify】 https://open.spotify.com")
+   return JSONResponse({"ok":True})
   if "youtube" in t:
-   enviar_casa("/abrir", {"app":"com.google.android.youtube"}); enviar_whats(numero, "Abrindo YouTube https://www.youtube.com/"); return jsonify({"ok":True})
+   enviar_casa("/abrir", {"app":"com.google.android.youtube"})
+   enviar_whats(numero, "Abrindo YouTube https://www.youtube.com/")
+   return JSONResponse({"ok":True})
   if "netflix" in t:
-   enviar_casa("/abrir", {"app":"com.netflix.mediaclient"}); enviar_whats(numero, "Abrindo Netflix https://www.netflix.com/browse"); return jsonify({"ok":True})
-  if "【entity-disney¦canonical_name=Disney】" in t:
-   enviar_casa("/abrir", {"app":"com.【entity-disney¦canonical_name=Disney】.disneyplus"}); enviar_whats(numero, "Abrindo 【entity-Disney¦canonical_name=Disney】+ https://www.disneyplus.com/"); return jsonify({"ok":True})
-  if "prime" in t or "【entity-amazon¦canonical_name=Amazon】" in t:
-   enviar_casa("/abrir", {"app":"com.【entity-amazon¦canonical_name=Amazon】.avod.thirdpartyclient"}); enviar_whats(numero, "Abrindo 【entity-Prime Video¦canonical_name=Prime Video】 https://www.primevideo.com/"); return jsonify({"ok":True})
+   enviar_casa("/abrir", {"app":"com.netflix.mediaclient"})
+   enviar_whats(numero, "Abrindo Netflix https://www.netflix.com/browse")
+   return JSONResponse({"ok":True})
+  if "disney" in t:
+   enviar_casa("/abrir", {"app":"com.disney.disneyplus"})
+   enviar_whats(numero, "Abrindo Disney+ https://www.disneyplus.com/")
+   return JSONResponse({"ok":True})
+  if "prime" in t or "amazon" in t:
+   enviar_casa("/abrir", {"app":"com.amazon.avod.thirdpartyclient"})
+   enviar_whats(numero, "Abrindo Prime Video https://www.primevideo.com/")
+   return JSONResponse({"ok":True})
   if "ligar" in t and "tv" in t:
-   enviar_casa("/tv/ligar", {}); enviar_whats(numero, "Ligando TV"); return jsonify({"ok":True})
+   enviar_casa("/tv/ligar", {})
+   enviar_whats(numero, "Ligando TV")
+   return JSONResponse({"ok":True})
   if "desligar" in t and "tv" in t:
-   enviar_casa("/tv/desligar", {}); enviar_whats(numero, "Desligando TV"); return jsonify({"ok":True})
+   enviar_casa("/tv/desligar", {})
+   enviar_whats(numero, "Desligando TV")
+   return JSONResponse({"ok":True})
   if ("aumenta" in t or "aumentar" in t) and "tv" in t:
-   enviar_casa("/tv/volume_mais", {}); enviar_whats(numero, "Aumentei o volume da TV"); return jsonify({"ok":True})
+   enviar_casa("/tv/volume_mais", {})
+   enviar_whats(numero, "Aumentei o volume da TV")
+   return JSONResponse({"ok":True})
   if ("abaixa" in t or "abaixar" in t) and "tv" in t:
-   enviar_casa("/tv/volume_menos", {}); enviar_whats(numero, "Abaixei o volume da TV"); return jsonify({"ok":True})
+   enviar_casa("/tv/volume_menos", {})
+   enviar_whats(numero, "Abaixei o volume da TV")
+   return JSONResponse({"ok":True})
   enviar_whats(numero, gemini(texto))
-  return jsonify({"ok":True})
+  return JSONResponse({"ok":True})
  except Exception as e:
   print("webhook erro", e)
-  return jsonify({"ok":True})
-if __name__ == "__main__":
- app.run(host="0.0.0.0", port=int(os.environ.get("PORT",10000)))
+  return JSONResponse({"ok":True})

@@ -62,6 +62,12 @@ def chamar_casa(path, dados=None):
     except Exception as e:
         print("erro casa:", e)
         return ""
+def tv_casa(path, dados=None):
+    try:
+        r = json.loads(chamar_casa(path, dados or {}) or "{}")
+    except Exception:
+        r = {}
+    return r
 def ler_memoria():
     try:
         return requests.get(CASA_URL.rstrip("/") + "/memoria", timeout=10).json()
@@ -79,7 +85,7 @@ def gemini_responder(pergunta, numero=""):
         return "Fala! To on. O que voce quer?"
     mem = ler_memoria()
     contexto = "\n".join(mem.get("fatos", []) + mem.get("conversas", [])[-20:])
-    prompt = "Voce e a Deby, assistente jovem, casual, brasileira, do Alexandre em Varginha MG. Aprenda com o contexto, lembre gostos, rotina e pedidos anteriores. Responda curto e util. Contexto salvo:\n" + contexto + "\nAlexandre: " + pergunta
+    prompt = "Voce e a Deby, assistente jovem, casual, brasileira, do Alexandre em Varginha MG. Aprenda com o contexto, lembre gostos, rotina e pedidos anteriores. Responda curto e util. Nunca invente link, app ou Home Assistant. Lista de compras fica no WhatsApp, comando mostra a lista. Contexto salvo:\n" + contexto + "\nAlexandre: " + pergunta
     url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + GEMINI_KEY
     for payload in [
         {"contents": [{"parts": [{"text": prompt}]}], "tools": [{"google_search": {}}]},
@@ -118,6 +124,31 @@ def extrair_musica(t):
 def processar(texto, numero):
     t = texto.lower().strip()
 
+
+    if "lista" in t and ("mostra" in t or "ver" in t or "qual" in t or "manda" in t or t.strip() in ["deby lista", "lista"]):
+        try:
+            listas = json.loads(chamar_casa("/lista", {"acao": "mostrar"})).get("listas", {})
+        except Exception:
+            listas = {}
+        partes = []
+        for cat, itens in listas.items():
+            if itens: partes.append("*" + cat.title() + "*\n" + "\n".join("☐ " + i for i in itens))
+        return "Sua lista (copia tudo e cola no app Deby > Lista > Importar do Zap):\n\n" + "\n\n".join(partes) if partes else "Sua lista ta vazia. Fala: Deby, adiciona leite na lista do mercado"
+    if "lista" in t and ("adiciona" in t or "coloca" in t or "bota" in t or "anota" in t):
+        cat = "farmacia" if "farmacia" in t else "mercado" if "mercado" in t else "geral"
+        item = re.split(r"adiciona|coloca|bota|anota", t)[-1]
+        item = re.sub(r"na lista.*$", "", item).strip(" ,.!?")
+        itens = [i.strip() for i in re.split(r",| e ", item) if i.strip()]
+        chamar_casa("/lista", {"acao": "adicionar", "categoria": cat, "itens": itens})
+        return "Anotado na lista de " + cat + ": " + ", ".join(itens) + " ✅\nPra ver: Deby, mostra a lista"
+    if "lista" in t and ("limpa" in t or "apaga" in t):
+        cat = "farmacia" if "farmacia" in t else "mercado" if "mercado" in t else "geral"
+        chamar_casa("/lista", {"acao": "limpar", "categoria": cat})
+        return "Lista limpa ✅"
+    if "tira" in t and "lista" in t:
+        item = re.sub(r".*tira", "", t); item = re.sub(r"da lista.*$", "", item).strip(" ,.!?")
+        chamar_casa("/lista", {"acao": "remover", "item": item})
+        return "Tirei " + item + " da lista ✅"
     if t in ["deby", "oi deby", "ola deby", "ei deby"] or "deby aparece" in t or "vem ca deby" in t or "cadê voce deby" in t or "cade voce deby" in t:
         frase = random.choice(["Oi Alexandre! Cheguei nadando!", "Oiii! A Deby tartaruga chegou!", "Oi oi! Sentiu saudade de mim?", "Cheguei! Pode pedir, Alexandre!", "Oi! Tava nadando por ai e vim te ver!"])
         chamar_casa("/tartaruga", {"frase": frase})
@@ -188,24 +219,34 @@ def processar(texto, numero):
             salvar_memoria("Alexandre pediu rota de " + origem + " para " + destino)
             return "Rota planejada de " + origem + " pra " + destino + ((" passando por " + paradas[0]) if paradas else "") + ". Toque aqui que abre o Maps ja configurado: " + link_maps(destino, origem, modo, paradas)
         return "Pra onde? Exemplo: Deby, rota de Varginha para Ubatuba passando por Tres Coracoes"
+    if "tv" in t or "volume" in t or "canal" in t or "mudo" in t:
+        nums = re.findall(r"\d+", t)
+        qtd = int(nums[0]) if nums and ("volume" in t or "aumenta" in t or "abaixa" in t) else 1
+        if "status" in t or "ta ligada" in t or "esta ligada" in t:
+            r = tv_casa("/tv/status")
+            return ("TV respondeu no ADB ✅" + ((" Volume dela: " + str(r["volume"])) if r.get("volume") is not None else "")) if r.get("ok") else "TV nao respondeu. Confira ela ligada, no mesmo Wi-Fi e o pareamento ADB."
+        if "mudo" in t or "silencia" in t:
+            r = tv_casa("/tv/mudo"); return "Mudo enviado pra TV ✅" if r.get("ok") else "Nao consegui falar com a TV. Confira Wi-Fi e pareamento."
+        if "desliga" in t or ("liga" in t and "tv" in t):
+            r = tv_casa("/tv/ligar"); return "Comando de ligar/desligar enviado pra TV ✅" if r.get("ok") else "Nao consegui falar com a TV. Confira ela na tomada, mesmo Wi-Fi e pareamento."
+        if "aumenta" in t or "sobe" in t:
+            r = tv_casa("/tv/volume_mais", {"vezes": qtd})
+            return ("Volume aumentado " + str(qtd) + "x ✅" + ((" Agora a TV marca " + str(r["volume"])) if r.get("volume") is not None else "")) if r.get("ok") else "Nao consegui falar com a TV, volume nao mudou."
+        if "abaixa" in t or "diminui" in t or "desce" in t:
+            r = tv_casa("/tv/volume_menos", {"vezes": qtd})
+            return ("Volume abaixado " + str(qtd) + "x ✅" + ((" Agora a TV marca " + str(r["volume"])) if r.get("volume") is not None else "")) if r.get("ok") else "Nao consegui falar com a TV, volume nao mudou."
+        if "canal" in t and ("mais" in t or "proximo" in t or "sobe" in t):
+            r = tv_casa("/tv/canal_mais"); return "Canal pra cima ✅" if r.get("ok") else "Nao consegui falar com a TV."
+        if "canal" in t and ("menos" in t or "anterior" in t or "desce" in t):
+            r = tv_casa("/tv/canal_menos"); return "Canal pra baixo ✅" if r.get("ok") else "Nao consegui falar com a TV."
+        if "canal" in t and nums:
+            r = tv_casa("/tv/canal", {"canal": int(nums[0])}); return ("Indo pro canal " + nums[0] + " ✅") if r.get("ok") else "Nao consegui falar com a TV."
+        if "canal" in t:
+            return "Qual canal? Exemplo: Deby, canal 5 na TV"
     for chave, pacote, nome, link in APPS:
         if chave in t:
             chamar_casa("/abrir", {"app": pacote})
             return "Abrindo o " + nome + " pra voce. Toque aqui que abre o app: " + link
-    if "desliga" in t and "tv" in t:
-        chamar_casa("/tv/desligar", {}); return "Desligando a TV"
-    if "liga" in t and "tv" in t:
-        chamar_casa("/tv/ligar", {}); return "Ligando a TV"
-    if "aumenta" in t and ("tv" in t or "volume" in t):
-        chamar_casa("/tv/volume_mais", {}); return "Aumentei o volume"
-    if "abaixa" in t and ("tv" in t or "volume" in t):
-        chamar_casa("/tv/volume_menos", {}); return "Abaixei o volume"
-    if "canal" in t:
-        nums = re.findall(r"\d+", t)
-        if nums:
-            chamar_casa("/tv/canal", {"canal": int(nums[0])})
-            return "Indo pro canal " + nums[0]
-        return "Qual canal?"
     if "abasteci" in t or "litros" in t:
         nums = re.findall(r"\d+[.,]?\d*", t)
         if len(nums) >= 2:

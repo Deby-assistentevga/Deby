@@ -47,9 +47,20 @@ def enviar_audio_whats(to, texto):
     except Exception as e:
         print("erro audio, vai texto:", e)
         enviar_whats(to, texto)
-def responder(to, texto):
-    if _modo.get(to) == "voz":
-        enviar_audio_whats(to, texto)
+def responder(to, texto, entrada="texto"):
+    # espelho: mandou audio, responde audio. Mandou texto, responde texto.
+    # Modo fixo so se ele pedir "responder por voz/texto".
+    modo = _modo.get(to)
+    if modo == "voz" or (modo != "texto" and entrada == "audio"):
+        # audio curto: tira links e checklist da fala
+        fala = texto
+        for linha in list(fala.splitlines()):
+            if "http" in linha:
+                fala = fala.replace(linha, "")
+        fala = fala.replace("☐", "").replace("*", "").strip()
+        enviar_audio_whats(to, fala[:500] or "Pronto!")
+        if "http" in texto or "☐" in texto:
+            enviar_whats(to, texto)
     else:
         enviar_whats(to, texto)
 def chamar_casa(path, dados=None):
@@ -85,7 +96,7 @@ def gemini_responder(pergunta, numero=""):
         return "Fala! To on. O que voce quer?"
     mem = ler_memoria()
     contexto = "\n".join(mem.get("fatos", []) + mem.get("conversas", [])[-20:])
-    prompt = "Voce e a Deby, assistente jovem, casual, brasileira, do Alexandre em Varginha MG. Aprenda com o contexto, lembre gostos, rotina e pedidos anteriores. Responda curto e util. Nunca invente link, app ou Home Assistant. Lista de compras fica no WhatsApp, comando mostra a lista. Contexto salvo:\n" + contexto + "\nAlexandre: " + pergunta
+    prompt = "Voce e a Deby, assistente jovem, casual, brasileira, do Alexandre em Varginha MG. Aprenda com o contexto, lembre gostos, rotina e pedidos anteriores. Responda curto e util. Nunca invente link, app, Home Assistant, aparelho no Wi-Fi nem bloqueio. Wi-Fi so pelo comando quem ta no wifi. Lista de compras fica no WhatsApp, comando mostra a lista. Contexto salvo:\n" + contexto + "\nAlexandre: " + pergunta
     url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + GEMINI_KEY
     for payload in [
         {"contents": [{"parts": [{"text": prompt}]}], "tools": [{"google_search": {}}]},
@@ -125,7 +136,7 @@ def processar(texto, numero):
     t = texto.lower().strip()
 
 
-    if "lista" in t and ("mostra" in t or "ver" in t or "qual" in t or "manda" in t or t.strip() in ["deby lista", "lista"]):
+    if "lista" in t and ("app" in t or "mostra" in t or "ver" in t or "qual" in t or "manda" in t or t.strip() in ["deby lista", "lista"]):
         try:
             listas = json.loads(chamar_casa("/lista", {"acao": "mostrar"})).get("listas", {})
         except Exception:
@@ -157,6 +168,35 @@ def processar(texto, numero):
         frase = random.choice(["Tchau Alexandre! Vou nadar um pouquinho!", "Até mais! Me chama que eu volto nadando!", "Tchau tchau! Não esquece de mim, viu?", "Boa noite! Vou descansar no fundo do mar!"])
         chamar_casa("/tartaruga", {"frase": frase})
         return frase + " 🐢"
+    if "wifi" in t or "wi-fi" in t:
+        if "bloqueia" in t or "bloquear" in t or "expulsa" in t or "derruba" in t:
+            return "Isso eu nao consigo fazer de verdade, Alexandre. Bloquear aparelho do Wi-Fi so pelo roteador, com a senha de admin dele. Eu consigo ver quem ta na rede: Deby, quem ta no wifi"
+        try:
+            w = json.loads(chamar_casa("/wifi", {}) or "{}")
+        except Exception:
+            w = {}
+        if not w.get("ok"):
+            return "Nao consegui consultar o Wi-Fi agora. A Casa ta rodando no Termux?"
+        linhas = ["Wi-Fi de verdade 📶", "Rede: " + str(w.get("rede")), "IP do celular: " + str(w.get("ip_celular")), "Velocidade: " + str(w.get("velocidade_mbps")) + " Mbps, sinal " + str(w.get("sinal_dbm")) + " dBm"]
+        aps = w.get("aparelhos_vistos") or []
+        if aps:
+            linhas.append("\nAparelhos que eu vejo na rede agora:")
+            for a in aps:
+                linhas.append("- " + str(a.get("ip")) + " (" + str(a.get("mac")) + ")")
+            linhas.append("Nome de cada um eu nao invento, so IP e MAC que a rede mostra.")
+        else:
+            linhas.append("Nao vi outros aparelhos respondendo agora.")
+        return "\n".join(linhas)
+    if "bloqueia" in t and ("ligacao" in t or "ligacoes" in t or "chamada" in t):
+        r = {}
+        try: r = json.loads(chamar_casa("/silencio", {"ligar": True}) or "{}")
+        except Exception: pass
+        return "Modo silencio ligado 🔕 Ligacao nao vai tocar." if r.get("ok") else "Tentei ligar o silencio e o celular nao deixou. Ativa o Nao Perturbe na cortina do celular que eu te lembro de desligar."
+    if "desbloqueia" in t and ("ligacao" in t or "ligacoes" in t or "chamada" in t or "silencio" in t):
+        r = {}
+        try: r = json.loads(chamar_casa("/silencio", {"ligar": False}) or "{}")
+        except Exception: pass
+        return "Silencio desligado 🔔" if r.get("ok") else "Nao consegui desligar pelo comando, desliga o Nao Perturbe na cortina."
     if "responder por voz" in t or "modo voz" in t:
         _modo[numero] = "voz"
         return "Beleza, agora respondo por voz. Pra voltar: Deby, responder por texto"
@@ -176,6 +216,14 @@ def processar(texto, numero):
             chamar_casa("/alarme", {"segundos": int(m2.group(1)) * 60, "musica": musica, "app": app_musica})
             return "Alarme confirmado em " + m2.group(1) + " minuto" + ((" tocando " + musica + " no " + app_musica) if musica else "")
         return "Me fala a hora: Deby, alarme para 7:18 com musica Queen no Spotify"
+    if any(p in t for p in ["pula a musica", "pula musica", "proxima musica", "passa a musica", "troca a musica", "outra musica"]):
+        chamar_casa("/midia", {"acao": "proxima"}); return "Pulei pra próxima ⏭️"
+    if "musica anterior" in t or "volta a musica" in t:
+        chamar_casa("/midia", {"acao": "anterior"}); return "Voltei pra anterior ⏮️"
+    if t.strip() in ["deby pausa", "pausa", "deby para a musica", "para a musica"]:
+        chamar_casa("/midia", {"acao": "pausar"}); return "Pausei ⏸️"
+    if "continua a musica" in t or "volta a tocar" in t or t.strip() in ["deby play", "play"]:
+        chamar_casa("/midia", {"acao": "tocar"}); return "Tocando ▶️"
     if ("toca" in t or "tocar" in t or "play" in t or "ouvir" in t) and "tv" not in t:
         app_musica, busca = extrair_musica(t)
         if busca:
@@ -281,6 +329,7 @@ async def receber(request: Request):
         _vistos.add(mid)
         numero = m.get("from", "")
         texto = ""
+        entrada = "audio" if m.get("type") in ("audio", "voice") else "texto"
         if m.get("type") == "text":
             texto = m.get("text", {}).get("body", "")
         elif m.get("type") in ("audio", "voice"):
@@ -288,7 +337,7 @@ async def receber(request: Request):
             print("AUDIO TRANSCRITO:", texto)
         if not texto:
             return {"ok": True}
-        responder(numero, processar(texto, numero))
+        responder(numero, processar(texto, numero), entrada)
         return {"ok": True}
     except Exception as e:
         print("webhook erro:", e)

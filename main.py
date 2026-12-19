@@ -147,6 +147,16 @@ def transcrever_audio(media_id):
     except Exception as e:
         print("erro transcricao:", e)
         return ""
+def transcrever_bytes(audio, mime="audio/mp4"):
+    try:
+        url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + GEMINI_KEY
+        payload = {"contents": [{"parts": [{"text": "Transcreva exatamente o que a pessoa falou em portugues. Responda so a transcricao."}, {"inline_data": {"mime_type": mime, "data": base64.b64encode(audio).decode()}}]}]}
+        r = requests.post(url, json=payload, timeout=40)
+        return r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+    except Exception as e:
+        print("erro transcricao voz:", e)
+        return ""
+
 def extrair_musica(t):
     app_musica = "youtube" if "youtube" in t else "spotify"
     busca = t
@@ -160,6 +170,14 @@ def processar(texto, numero):
     t = texto.lower().strip()
 
 
+    if "tv" in t and ("pareia" in t or "parear" in t or "pareamento" in t):
+        nums = re.findall(r"\d+", t)
+        codigo = [n for n in nums if len(n) == 6]
+        porta = [n for n in nums if len(n) >= 4 and n not in codigo]
+        if codigo and porta:
+            r = tv_casa("/tv/parear", {"codigo": codigo[0], "porta": porta[0]})
+            return "Pareada! 📺✅ Agora testa: Deby, aumenta o volume da TV 3" if r.get("ok") else "Nao pareou. O codigo expira rapidinho, gera outro na TV e manda de novo do mesmo jeito."
+        return "Bora parear 📺 Na TV: Configuracoes > Sistema > Sobre > aperta OK 7x em Compilacao. Volta, Opcoes do desenvolvedor > Depuracao sem fio > Parear com codigo. Ai me manda assim: Deby, pareia a tv codigo 123456 porta 37123"
     if "tv" in t and any(p in t for p in ["procura", "configura", "acha", "encontra", "acessar a tv", "acessa a tv", "controlar a tv"]):
         r = tv_casa("/tv/procurar")
         tvs = r.get("tvs") or []
@@ -314,6 +332,12 @@ def processar(texto, numero):
             salvar_memoria("Alexandre pediu rota de " + origem + " para " + destino)
             return "Rota planejada de " + origem + " pra " + destino + ((" passando por " + paradas[0]) if paradas else "") + ". Toque aqui que abre o Maps ja configurado: " + link_maps(destino, origem, modo, paradas)
         return "Pra onde? Exemplo: Deby, rota de Varginha para Ubatuba passando por Tres Coracoes"
+    if "tv" in t:
+        teclas = {"home": 3, "inicio da tv": 3, "volta na tv": 4, "voltar na tv": 4, "ok na tv": 66, "confirma na tv": 66, "seta pra cima": 19, "seta pra baixo": 20, "seta pra esquerda": 21, "seta pra direita": 22, "pausa na tv": 127, "play na tv": 126}
+        for nome_tecla, codigo in teclas.items():
+            if nome_tecla in t:
+                r = tv_casa("/tv/tecla", {"tecla": codigo})
+                return "Feito na TV 📺" if r.get("ok") else "Nao consegui falar com a TV."
     if "tv" in t or "volume" in t or "canal" in t or "mudo" in t:
         nums = re.findall(r"\d+", t)
         qtd = int(nums[0]) if nums and ("volume" in t or "aumenta" in t or "abaixa" in t) else 1
@@ -349,6 +373,23 @@ def processar(texto, numero):
             salvar_memoria("Abastecimento: " + str(litros) + " litros, " + str(km) + " km")
             return "Anotado! " + str(litros) + " litros, " + str(km) + " km = " + str(round(km / litros, 1)) + " km/l"
     return gemini_responder(texto, numero)
+@app.post("/voz")
+async def voz(request: Request):
+    try:
+        body = await request.json()
+        audio = base64.b64decode(body.get("audio", ""))
+        texto = transcrever_bytes(audio, body.get("mime", "audio/mp4"))
+        print("VOZ BALAO:", texto)
+        if not texto:
+            return {"ok": False, "texto": "", "resposta": "Nao entendi, fala de novo?"}
+        resposta = processar(texto, body.get("numero", "balao"))
+        if isinstance(resposta, dict):
+            resposta = resposta.get("texto") or resposta.get("resposta") or "Feito!"
+        return {"ok": True, "texto": texto, "resposta": str(resposta)}
+    except Exception as e:
+        print("voz erro:", e)
+        return {"ok": False, "texto": "", "resposta": "Deu erro aqui, tenta de novo."}
+
 @app.get("/")
 def home():
     return {"status": "Deby on"}

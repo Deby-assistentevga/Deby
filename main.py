@@ -47,6 +47,30 @@ def enviar_audio_whats(to, texto):
     except Exception as e:
         print("erro audio, vai texto:", e)
         enviar_whats(to, texto)
+def enviar_imagem_whats(to, pedido):
+    try:
+        url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=" + GEMINI_KEY
+        payload = {"contents": [{"parts": [{"text": pedido}]}], "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]}}
+        r = requests.post(url, json=payload, timeout=90)
+        partes = r.json()["candidates"][0]["content"]["parts"]
+        img = None; mime = "image/png"
+        for p in partes:
+            dados = p.get("inlineData") or p.get("inline_data")
+            if dados:
+                img = base64.b64decode(dados["data"]); mime = dados.get("mimeType") or dados.get("mime_type") or mime
+        if not img:
+            print("sem imagem na resposta", r.text[:500]); return False
+        up = requests.post("https://graph.facebook.com/v19.0/" + PHONE_NUMBER_ID + "/media",
+            headers={"Authorization": "Bearer " + TOKEN_ZAP},
+            data={"messaging_product": "whatsapp", "type": mime},
+            files={"file": ("deby.png", img, mime)}, timeout=30)
+        media_id = up.json()["id"]
+        requests.post("https://graph.facebook.com/v19.0/" + PHONE_NUMBER_ID + "/messages",
+            headers={"Authorization": "Bearer " + TOKEN_ZAP, "Content-Type": "application/json"},
+            json={"messaging_product": "whatsapp", "to": to, "type": "image", "image": {"id": media_id, "caption": "Pronto, criei pra voce 🎨"}}, timeout=20)
+        return True
+    except Exception as e:
+        print("erro gerar imagem:", e); return False
 def responder(to, texto, entrada="texto"):
     # espelho: mandou audio, responde audio. Mandou texto, responde texto.
     # Modo fixo so se ele pedir "responder por voz/texto".
@@ -136,6 +160,18 @@ def processar(texto, numero):
     t = texto.lower().strip()
 
 
+    if "tv" in t and any(p in t for p in ["procura", "configura", "acha", "encontra", "acessar a tv", "acessa a tv", "controlar a tv"]):
+        r = tv_casa("/tv/procurar")
+        tvs = r.get("tvs") or []
+        if tvs:
+            return "Achei sua TV 📺 " + str(tvs[0].get("marca")) + " no IP " + str(tvs[0].get("ip")) + ". Salvei aqui. Agora testa: Deby, aumenta o volume da TV"
+        if not r:
+            return "Nao consegui falar com a Casa. Confere se ela ta rodando no Termux e se o tunel ta de pe, com o endereco certo no Render em CASA_URL."
+        return "Procurei na rede e nao achei TV respondendo. Ela ta ligada e no mesmo Wi-Fi do celular?"
+    if "na tv" in t and any(a in t for a in ["youtube", "netflix", "spotify", "prime", "disney"]):
+        app_tv = [a for a in ["youtube", "netflix", "spotify", "prime", "disney"] if a in t][0]
+        r = tv_casa("/tv/app", {"app": app_tv})
+        return ("Abrindo o " + app_tv.title() + " na TV 📺") if r.get("ok") else "Nao consegui abrir na TV. Primeiro manda: Deby, procura a TV"
     if "lista" in t and ("app" in t or "mostra" in t or "ver" in t or "qual" in t or "manda" in t or t.strip() in ["deby lista", "lista"]):
         try:
             listas = json.loads(chamar_casa("/lista", {"acao": "mostrar"})).get("listas", {})
@@ -197,6 +233,17 @@ def processar(texto, numero):
         try: r = json.loads(chamar_casa("/silencio", {"ligar": False}) or "{}")
         except Exception: pass
         return "Silencio desligado 🔔" if r.get("ok") else "Nao consegui desligar pelo comando, desliga o Nao Perturbe na cortina."
+    if any(p in t for p in ["desenha", "cria uma imagem", "cria imagem", "gera uma imagem", "gera imagem", "faz uma imagem", "cria uma foto"]):
+        pedido = texto
+        for p in ["Deby,", "deby,", "Deby", "deby"]:
+            pedido = pedido.replace(p, " ")
+        pedido = pedido.strip(" ,.!?")
+        if "tartaruga" in t or "voce" in t or "você" in texto.lower():
+            pedido += ". A Deby e uma tartaruga marinha realista, jovem e simpatica, olhos expressivos, nada infantil."
+        enviar_whats(numero, "Deixa eu criar isso pra voce 🎨 um segundinho...")
+        ok = enviar_imagem_whats(numero, pedido)
+        salvar_memoria("Alexandre pediu imagem: " + pedido)
+        return "Gostou? Se quiser outra versao fala: Deby, desenha de novo mais colorido" if ok else "Nao consegui gerar a imagem agora. Confere se a chave Gemini tem imagem liberada e tenta de novo."
     if "responder por voz" in t or "modo voz" in t:
         _modo[numero] = "voz"
         return "Beleza, agora respondo por voz. Pra voltar: Deby, responder por texto"

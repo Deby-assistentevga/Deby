@@ -365,10 +365,23 @@ def processar(texto, numero):
             r = tv_casa("/tv/canal", {"canal": int(nums[0])}); return ("Indo pro canal " + nums[0] + " ✅") if r.get("ok") else "Nao consegui falar com a TV."
         if "canal" in t:
             return "Qual canal? Exemplo: Deby, canal 5 na TV"
+
+    if ("preco" in t or "procura" in t or "pesquisa" in t) and ("comprar" in t or "preco" in t or "produto" in t):
+        busca = re.sub(r".*(preco|procura|pesquisa)( do| da| de)? ", "", t).strip(" ?.!") or texto
+        chamar_casa("/abrir_nome", {"nome": "chrome"})
+        return "Procurando preco de " + busca + ". Achei opcoes aqui: https://www.google.com/search?tbm=shop&q=" + quote(busca) + " Me fala qual voce quer que eu abro pra voce confirmar."
+    if "reserva" in t or "reservar" in t:
+        chamar_casa("/abrir_nome", {"nome": "chrome"})
+        return "Montando sua reserva: " + texto + ". Opcoes com reserva online aqui: https://www.google.com/search?q=" + quote(texto + " reserva online") + " Me fala a opcao que eu abro pronta pra voce confirmar."
     for chave, pacote, nome, link in APPS:
         if chave in t:
             chamar_casa("/abrir", {"app": pacote})
             return "Abrindo o " + nome + " pra voce. Toque aqui que abre o app: " + link
+    if t.startswith("abre ") or t.startswith("abrir ") or " abre o " in t or " abre a " in t:
+        nome_app = re.sub(r".*abr(e|ir)( o| a)? ", "", t).strip(" ?.! ")
+        if nome_app:
+            r = tv_casa("/abrir_nome", {"nome": nome_app})
+            return "Abrindo " + nome_app + " pra voce ✅" if r.get("ok") else "Nao achei o app " + nome_app + " no celular."
     if "abasteci" in t or "litros" in t:
         nums = re.findall(r"\d+[.,]?\d*", t)
         if len(nums) >= 2:

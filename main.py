@@ -8,6 +8,9 @@ PHONE_NUMBER_ID = os.getenv("PHONE_NUMBER_ID", "")
 VERIFY = os.getenv("VERIFY", "deby123")
 GEMINI_KEY = os.getenv("GEMINI_API_KEY", "") or os.getenv("CHAVE_AI", "")
 CASA_URL = os.getenv("CASA_URL", "")
+_casa_atual = {"url": CASA_URL}
+def casa_url():
+    return _casa_atual.get("url") or CASA_URL
 ORIGEM = "Varginha, MG"
 _vistos = set()
 _modo = {}
@@ -88,10 +91,10 @@ def responder(to, texto, entrada="texto"):
     else:
         enviar_whats(to, texto)
 def chamar_casa(path, dados=None):
-    if not CASA_URL:
+    if not casa_url():
         return ""
     try:
-        r = requests.post(CASA_URL.rstrip("/") + path, json=dados or {}, timeout=15)
+        r = requests.post(casa_url().rstrip("/") + path, json=dados or {}, timeout=15)
         print("casa respondeu", path, r.status_code)
         return r.text[:2000]
     except Exception as e:
@@ -105,7 +108,7 @@ def tv_casa(path, dados=None):
     return r
 def ler_memoria():
     try:
-        return requests.get(CASA_URL.rstrip("/") + "/memoria", timeout=10).json()
+        return requests.get(casa_url().rstrip("/") + "/memoria", timeout=10).json()
     except Exception:
         return {"conversas": [], "fatos": []}
 def salvar_memoria(texto):
@@ -373,6 +376,21 @@ def processar(texto, numero):
             salvar_memoria("Abastecimento: " + str(litros) + " litros, " + str(km) + " km")
             return "Anotado! " + str(litros) + " litros, " + str(km) + " km = " + str(round(km / litros, 1)) + " km/l"
     return gemini_responder(texto, numero)
+@app.post("/registrar_casa")
+async def registrar_casa(request: Request):
+    try:
+        body = await request.json()
+        if body.get("chave") != VERIFY:
+            return {"ok": False}
+        url = str(body.get("url", "")).strip().rstrip("/")
+        if url.startswith("https://"):
+            _casa_atual["url"] = url
+            print("CASA REGISTRADA:", url)
+            return {"ok": True, "casa": url}
+    except Exception as e:
+        print("registrar erro:", e)
+    return {"ok": False}
+
 @app.post("/voz")
 async def voz(request: Request):
     try:

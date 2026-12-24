@@ -271,17 +271,24 @@ def processar(texto, numero):
     if "responder por texto" in t or "modo texto" in t:
         _modo[numero] = "texto"
         return "Beleza, agora respondo por texto."
-    if "alarme" in t or "me acorda" in t:
+    if "alarme" in t or "me acorda" in t or "me lembra" in t:
+        frase = ""
+        mf = re.search(r"(?:me falando|falando|dizendo|me lembra(?: de)?|lembrete)[:,]?\s+(.+)", t)
+        if mf and ("falando" in t or "dizendo" in t or "lembra" in t):
+            frase = mf.group(1).strip(" ,.!?")
+            frase = re.sub(r"^(hora de|que e hora de)\s+", "Hora de ", frase)
         app_musica, musica = extrair_musica(t)
+        if frase: musica = ""
         if musica in ["", "para", "em"]:
             musica = ""
         m = re.search(r"(\d{1,2})[:h](\d{2})", t)
         if m:
-            chamar_casa("/alarme", {"hora": int(m.group(1)), "minuto": int(m.group(2)), "musica": musica, "app": app_musica})
-            return "Alarme confirmado para " + m.group(1) + ":" + m.group(2) + ((" tocando " + musica + " no " + app_musica) if musica else "")
+            r = tv_casa("/alarme", {"hora": int(m.group(1)), "minuto": int(m.group(2)), "musica": musica, "app": app_musica, "frase": frase})
+            if not r.get("ok"): return "Nao consegui confirmar o alarme, a Casa nao respondeu. Roda o deby_ligar no Termux."
+            return "Alarme confirmado para " + m.group(1) + ":" + m.group(2) + ((" falando: " + frase) if frase else ((" tocando " + musica + " no " + app_musica) if musica else ""))
         m2 = re.search(r"(\d+)\s*min", t)
         if m2:
-            chamar_casa("/alarme", {"segundos": int(m2.group(1)) * 60, "musica": musica, "app": app_musica})
+            chamar_casa("/alarme", {"segundos": int(m2.group(1)) * 60, "musica": musica, "app": app_musica, "frase": frase})
             return "Alarme confirmado em " + m2.group(1) + " minuto" + ((" tocando " + musica + " no " + app_musica) if musica else "")
         return "Me fala a hora: Deby, alarme para 7:18 com musica Queen no Spotify"
     if any(p in t for p in ["pula a musica", "pula musica", "proxima musica", "passa a musica", "troca a musica", "outra musica"]):
@@ -333,7 +340,7 @@ def processar(texto, numero):
         if destino:
             chamar_casa("/mapa", {"destino": destino, "origem": origem, "modo": modo, "paradas": paradas})
             salvar_memoria("Alexandre pediu rota de " + origem + " para " + destino)
-            return "Rota planejada de " + origem + " pra " + destino + ((" passando por " + paradas[0]) if paradas else "") + ". Toque aqui que abre o Maps ja configurado: " + link_maps(destino, origem, modo, paradas)
+            return "Rota planejada de " + origem + " pra " + destino + " no Maps pra voce ✅"
         return "Pra onde? Exemplo: Deby, rota de Varginha para Ubatuba passando por Tres Coracoes"
     if "tv" in t:
         teclas = {"home": 3, "inicio da tv": 3, "volta na tv": 4, "voltar na tv": 4, "ok na tv": 66, "confirma na tv": 66, "seta pra cima": 19, "seta pra baixo": 20, "seta pra esquerda": 21, "seta pra direita": 22, "pausa na tv": 127, "play na tv": 126}

@@ -298,8 +298,8 @@ def processar(texto, numero):
             chamar_casa("/musica", {"app": app_musica, "busca": busca})
             salvar_memoria("Alexandre pediu musica: " + busca + " no " + app_musica)
             if app_musica == "youtube":
-                return "Procurando " + busca + " no YouTube: https://www.youtube.com/results?search_query=" + quote(busca)
-            return "Procurando " + busca + " no Spotify: https://open.spotify.com/search/" + quote(busca)
+                return "Procurando " + busca + " no YouTube pra voce ✅"
+            return "Procurando " + busca + " no Spotify pra voce ✅"
     if ("liga para" in t or "ligar para" in t or "liga pra" in t) and "tv" not in t:
         digitos = re.sub(r"[^0-9]", "", texto)
         if len(digitos) >= 10:
@@ -369,14 +369,16 @@ def processar(texto, numero):
     if ("preco" in t or "procura" in t or "pesquisa" in t) and ("comprar" in t or "preco" in t or "produto" in t):
         busca = re.sub(r".*(preco|procura|pesquisa)( do| da| de)? ", "", t).strip(" ?.!") or texto
         chamar_casa("/abrir_nome", {"nome": "chrome"})
-        return "Procurando preco de " + busca + ". Achei opcoes aqui: https://www.google.com/search?tbm=shop&q=" + quote(busca) + " Me fala qual voce quer que eu abro pra voce confirmar."
+        chamar_casa("/abrir_url", {"url": "https://www.google.com/search?tbm=shop&q=" + quote(busca)})
+        return "Procurando preco de " + busca + " no celular pra voce ✅"
     if "reserva" in t or "reservar" in t:
         chamar_casa("/abrir_nome", {"nome": "chrome"})
-        return "Montando sua reserva: " + texto + ". Opcoes com reserva online aqui: https://www.google.com/search?q=" + quote(texto + " reserva online") + " Me fala a opcao que eu abro pronta pra voce confirmar."
+        chamar_casa("/abrir_url", {"url": "https://www.google.com/search?q=" + quote(texto + " reserva online")})
+        return "Montando sua reserva no celular pra voce ✅"
     for chave, pacote, nome, link in APPS:
         if chave in t:
-            chamar_casa("/abrir", {"app": pacote})
-            return "Abrindo o " + nome + " pra voce. Toque aqui que abre o app: " + link
+            r = tv_casa("/abrir", {"app": pacote})
+            return "Abrindo o " + nome + " pra voce ✅" if r.get("ok") else "Nao consegui abrir o " + nome + ". A Casa nao respondeu, roda o deby_ligar no Termux."
     if t.startswith("abre ") or t.startswith("abrir ") or " abre o " in t or " abre a " in t:
         nome_app = re.sub(r".*abr(e|ir)( o| a)? ", "", t).strip(" ?.! ")
         if nome_app:

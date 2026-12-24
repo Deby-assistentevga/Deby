@@ -371,6 +371,9 @@ def processar(texto, numero):
         chamar_casa("/abrir_nome", {"nome": "chrome"})
         chamar_casa("/abrir_url", {"url": "https://www.google.com/search?tbm=shop&q=" + quote(busca)})
         return "Procurando preco de " + busca + " no celular pra voce ✅"
+    if "roteador" in t:
+        chamar_casa("/abrir_url", {"url": "http://192.168.1.1"})
+        return "Abrindo a pagina do roteador pra voce ✅"
     if "reserva" in t or "reservar" in t:
         chamar_casa("/abrir_nome", {"nome": "chrome"})
         chamar_casa("/abrir_url", {"url": "https://www.google.com/search?q=" + quote(texto + " reserva online")})

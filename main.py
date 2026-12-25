@@ -272,6 +272,24 @@ def processar(texto, numero):
     if "responder por texto" in t or "modo texto" in t:
         _modo[numero] = "texto"
         return "Beleza, agora respondo por texto."
+
+    mz = re.search(r"(?:manda|envia|mensagem)(?: uma mensagem)? (?:pro|para o|para a|pra) ([a-z ]+?)[:,-] (.+)", t)
+    if mz:
+        r = tv_casa("/zap_contato", {"nome": mz.group(1).strip(), "texto": mz.group(2).strip()})
+        return ("Abri a conversa de " + mz.group(1).strip() + " com a mensagem pronta, e so tocar em enviar ✅") if r.get("ok") else ("Nao achei o contato " + mz.group(1).strip() + " no celular.")
+    if "reuniao" in t and any(p in t for p in ["marca", "marcar", "agenda", "agendar", "cria", "criar"]):
+        import datetime as _dt
+        mh = re.search(r"(\d{1,2})[:h](\d{2})?", t)
+        if not mh:
+            return "Me fala a hora: Deby, marca reuniao amanha as 10:00 no Meet"
+        agora = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=-3)))
+        dia = agora + _dt.timedelta(days=1) if "amanha" in t else agora
+        alvo = dia.replace(hour=int(mh.group(1)), minute=int(mh.group(2) or 0), second=0, microsecond=0)
+        if alvo <= agora: alvo = alvo + _dt.timedelta(days=1)
+        app_r = "meet" if "meet" in t else ("teams" if "teams" in t else "")
+        titulo = "Reuniao" + ((" no " + app_r.capitalize()) if app_r else "")
+        r = tv_casa("/reuniao", {"titulo": titulo, "quando_ms": int(alvo.timestamp()*1000), "app": app_r})
+        return ("Reuniao marcada para " + alvo.strftime("%d/%m as %H:%M") + ", te lembro falando 10 minutos antes ✅") if r.get("ok") else "Nao consegui marcar, a Casa nao respondeu."
     if "alarme" in t or "me acorda" in t or "me lembra" in t:
         frase = ""
         mf = re.search(r"(?:me falando|falando|dizendo|me lembra(?: de)?|lembrete)[:,]?\s+(.+)", t)

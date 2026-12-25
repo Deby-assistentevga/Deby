@@ -170,7 +170,8 @@ def extrair_musica(t):
     busca = re.sub(r"\s+", " ", busca).strip(" ,.!?")
     return app_musica, busca
 def processar(texto, numero):
-    t = texto.lower().strip()
+    import unicodedata
+    t = "".join(c for c in unicodedata.normalize("NFKD", texto.lower().strip()) if not unicodedata.combining(c))
 
 
     if "tv" in t and ("pareia" in t or "parear" in t or "pareamento" in t):
@@ -291,14 +292,14 @@ def processar(texto, numero):
             chamar_casa("/alarme", {"segundos": int(m2.group(1)) * 60, "musica": musica, "app": app_musica, "frase": frase})
             return "Alarme confirmado em " + m2.group(1) + " minuto" + ((" tocando " + musica + " no " + app_musica) if musica else "")
         return "Me fala a hora: Deby, alarme para 7:18 com musica Queen no Spotify"
-    if any(p in t for p in ["pula a musica", "pula musica", "proxima musica", "passa a musica", "troca a musica", "outra musica"]):
-        chamar_casa("/midia", {"acao": "proxima"}); return "Pulei pra próxima ⏭️"
+    if any(p in t for p in ["pula a musica", "pula musica", "pular a musica", "pular musica", "proxima musica", "passa a musica", "passar a musica", "troca a musica", "trocar a musica", "outra musica"]):
+        r = tv_casa("/midia", {"acao": "proxima"}); return "Pulei pra próxima ⏭️" if r.get("ok") else "Nao consegui, a Casa nao respondeu."
     if "musica anterior" in t or "volta a musica" in t:
-        chamar_casa("/midia", {"acao": "anterior"}); return "Voltei pra anterior ⏮️"
+        r = tv_casa("/midia", {"acao": "anterior"}); return "Voltei pra anterior ⏮️" if r.get("ok") else "Nao consegui, a Casa nao respondeu."
     if t.strip() in ["deby pausa", "pausa", "deby para a musica", "para a musica"]:
-        chamar_casa("/midia", {"acao": "pausar"}); return "Pausei ⏸️"
+        r = tv_casa("/midia", {"acao": "pausar"}); return "Pausei ⏸️" if r.get("ok") else "Nao consegui, a Casa nao respondeu."
     if "continua a musica" in t or "volta a tocar" in t or t.strip() in ["deby play", "play"]:
-        chamar_casa("/midia", {"acao": "tocar"}); return "Tocando ▶️"
+        r = tv_casa("/midia", {"acao": "tocar"}); return "Tocando ▶️" if r.get("ok") else "Nao consegui, a Casa nao respondeu."
     if ("toca" in t or "tocar" in t or "play" in t or "ouvir" in t) and "tv" not in t:
         app_musica, busca = extrair_musica(t)
         if busca:
@@ -338,7 +339,8 @@ def processar(texto, numero):
                     break
         modo = "walking" if "a pe" in t else "transit" if "onibus" in t else "driving"
         if destino:
-            chamar_casa("/mapa", {"destino": destino, "origem": origem, "modo": modo, "paradas": paradas})
+            r = tv_casa("/mapa", {"destino": destino, "origem": origem, "modo": modo, "paradas": paradas})
+            if not r.get("ok"): return "Montei a rota pra " + destino + ", mas o Maps nao abriu. A Casa nao respondeu."
             salvar_memoria("Alexandre pediu rota de " + origem + " para " + destino)
             return "Rota planejada de " + origem + " pra " + destino + " no Maps pra voce ✅"
         return "Pra onde? Exemplo: Deby, rota de Varginha para Ubatuba passando por Tres Coracoes"
